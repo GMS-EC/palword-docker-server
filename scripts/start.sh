@@ -16,7 +16,7 @@ echo "[Palworld Server Manager] Verificando instalación de Palworld Dedicated S
 if [ ! -f "${PAL_ROOT}/PalServer.sh" ]; then
     if [ "${UPDATE_ON_START:-true}" = "true" ] || [ "${AUTO_INSTALL:-true}" = "true" ]; then
         echo "[Palworld Server Manager] Servidor no detectado. Iniciando instalación de Palworld vía SteamCMD..."
-        "$STEAMCMD_BIN" +force_install_dir "$PAL_ROOT" +login anonymous +app_update 2394010 validate +quit
+        "$STEAMCMD_BIN" +force_install_dir "$PAL_ROOT" +login anonymous +app_update 2394010 validate +quit || exit 1
     else
         echo "[Palworld Server Manager] [AVISO] El servidor de Palworld no está instalado aún."
         echo "[Palworld Server Manager] Accede al panel web (http://localhost:${PANEL_PORT:-8080}) para configurar e instalarlo."
@@ -33,6 +33,10 @@ sys.path.insert(0, '/app')
 from app.config import settings
 print('true' if settings.runtime_config.get('update_on_start', True) else 'false')
 " 2>/dev/null || echo "true")
+fi
+
+if [ "${SKIP_STEAMCMD_UPDATE:-0}" = "1" ]; then
+    DO_UPDATE="false"
 fi
 
 if [ "$DO_UPDATE" = "true" ]; then
@@ -62,7 +66,7 @@ START_ARGS=("-port=8211" "-players=32" "-queryport=27015" "-useperfthreads" "-No
 
 if command -v python3 >/dev/null 2>&1 && [ -d "/app/app" ]; then
     DYN_ARGS=$(python3 -c "
-import sys
+import re, sys
 sys.path.insert(0, '/app')
 from app.core.pal_settings_manager import pal_settings_manager
 from app.config import settings
@@ -71,10 +75,20 @@ ini = pal_settings_manager.read_settings()
 runtime = settings.runtime_config
 
 args = []
-port = ini.get('PublicPort') or 8211
+try:
+    port = int(ini.get('PublicPort') or 8211)
+except (TypeError, ValueError):
+    port = 8211
+if not (1 <= port <= 65535):
+    port = 8211
 args.append(f'-port={port}')
 
-players = ini.get('ServerPlayerMaxNum') or 32
+try:
+    players = int(ini.get('ServerPlayerMaxNum') or 32)
+except (TypeError, ValueError):
+    players = 32
+if not (1 <= players <= 500):
+    players = 32
 args.append(f'-players={players}')
 
 args.append('-queryport=27015')
@@ -89,13 +103,14 @@ if runtime.get('multithreading', True):
     args.extend(['-useperfthreads', '-NoAsyncLoadingThread', '-UseMultithreadForDS'])
 
 pub_ip = str(ini.get('PublicIP', '')).strip()
-if pub_ip:
+if pub_ip and re.fullmatch(r'[A-Za-z0-9.:-]{1,64}', pub_ip):
     args.append(f'-publicip={pub_ip}')
 
-print(' '.join(args))
+for a in args:
+    print(a)
 " 2>/dev/null)
     if [ -n "$DYN_ARGS" ]; then
-        read -r -a START_ARGS <<< "$DYN_ARGS"
+        mapfile -t START_ARGS <<< "$DYN_ARGS"
     fi
 fi
 

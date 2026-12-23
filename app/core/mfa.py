@@ -208,22 +208,25 @@ def is_webauthn_available() -> bool:
 
 
 def resolve_webauthn_rp(request: Request) -> Tuple[str, str]:
-    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip().lower()
+    import os
+    env_rp = os.getenv("WEBAUTHN_RP_ID", "").strip()
+    env_origin = os.getenv("WEBAUTHN_ORIGIN", "").strip().rstrip("/")
+    if env_rp and env_origin:
+        return env_rp, env_origin
+    trust_proxy = os.getenv("TRUST_PROXY_HEADERS", "").strip().lower() in ("1", "true", "yes")
+    proto_raw = request.headers.get("x-forwarded-proto") if trust_proxy else None
+    proto = (proto_raw or request.url.scheme or "http").split(",")[0].strip().lower()
     if proto not in ("http", "https"):
         proto = "http"
-    host_hdr = (
-        request.headers.get("x-forwarded-host")
-        or request.headers.get("host")
-        or request.url.netloc
-        or "localhost"
-    ).split(",")[0].strip()
+    host_raw = (request.headers.get("x-forwarded-host") if trust_proxy else None) or request.headers.get("host") or request.url.netloc or "localhost"
+    host_hdr = host_raw.split(",")[0].strip()
     origin_hdr = (request.headers.get("origin") or "").strip()
     if origin_hdr:
         parsed_org = urlparse(origin_hdr)
         if parsed_org.scheme in ("http", "https") and parsed_org.netloc.lower() == host_hdr.lower() and parsed_org.hostname:
-            return parsed_org.hostname, f"{parsed_org.scheme}://{parsed_org.netloc}"
+            return (env_rp or parsed_org.hostname), (env_origin or f"{parsed_org.scheme}://{parsed_org.netloc}")
     parsed = urlparse(f"{proto}://{host_hdr}")
-    return parsed.hostname or "localhost", f"{proto}://{host_hdr}"
+    return (env_rp or parsed.hostname or "localhost"), (env_origin or f"{proto}://{host_hdr}")
 
 
 def create_passkey_registration_options(

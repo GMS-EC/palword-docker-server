@@ -310,9 +310,10 @@ const Console = {
 
     try {
       const res = await fetch(`/api/server/${action}`, { method: 'POST' });
-      const data = await res.json();
-      if (data.status === 'error' || data.success === false) {
-        App.showToast(data.message || this._fmt('t_console_action_error', [action], `Error al ejecutar acción ${action}`), 'danger');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.status === 'error' || data.success === false) {
+        const errMsg = data.detail || data.message || this._fmt('t_console_action_error', [action], `Error al ejecutar acción ${action}`);
+        App.showToast(errMsg, res.status === 403 ? 'warning' : 'danger');
       } else if (data.status === 'INSTALLING' || data.installing) {
         this.updateStatusUI('INSTALLING');
         App.showToast(
@@ -420,7 +421,7 @@ const Console = {
       const pidBadge = document.getElementById('stat-pid-badge');
       if (pidBadge) {
         const iid = this._resolveActiveInstanceId(this.lastStats);
-        pidBadge.textContent = iid ? `ID: ${iid}` : 'ID: --';
+        pidBadge.textContent = iid ? `ID: ${iid}` : 'PID: --';
         pidBadge.style.color = iid ? '#79c0ff' : 'var(--text-muted)';
         pidBadge.style.borderColor = iid ? 'rgba(56, 139, 253, 0.35)' : 'var(--border-color)';
       }
@@ -499,7 +500,7 @@ const Console = {
         pidBadge.style.color = '#79c0ff';
         pidBadge.style.borderColor = 'rgba(56, 139, 253, 0.35)';
       } else {
-        pidBadge.textContent = 'ID: --';
+        pidBadge.textContent = 'PID: --';
         pidBadge.style.color = 'var(--text-muted)';
         pidBadge.style.borderColor = 'var(--border-color)';
       }

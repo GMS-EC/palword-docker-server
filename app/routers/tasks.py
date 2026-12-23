@@ -2,7 +2,7 @@
 
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from app.core.activity_manager import activity_manager
@@ -102,11 +102,39 @@ async def api_tasks_run_path(task_id: str):
     return res
 
 
+_ALLOWED_AD_HOC_ACTIONS = frozenset({
+    "backup", "restart", "start", "stop", "save", "announce", "broadcast", "command", "rcon",
+})
+
+
 @router.post("/run")
-async def api_tasks_run(payload: Dict[str, Any]):
+async def api_tasks_run(payload: Dict[str, Any], request: Request):
     task_id = payload.get("id")
     if task_id:
         return await task_scheduler.run_task_now(task_id)
+    action = str(payload.get("action") or "").strip().lower()
+    if action not in _ALLOWED_AD_HOC_ACTIONS:
+        raise HTTPException(status_code=400, detail=f"Acción de tarea no permitida: '{action}'.")
+    command = str(payload.get("command") or "")
+    if command:
+        from app.core.task_scheduler import validate_rcon_hook_command
+        try:
+            command = validate_rcon_hook_command(command)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    from app.core.instance_context import get_current_instance_id
+    from app.core.rbac_manager import rbac_manager
+    actor = rbac_manager.resolve_request_actor(request)
+    is_priv = bool(actor and (actor.get("legacy_full_access") or actor.get("user", {}).get("is_owner")))
+    if not is_priv and actor and actor.get("user", {}).get("id") is not None:
+        uid = int(actor["user"]["id"])
+        iid = get_current_instance_id()
+        if action in ("start", "stop", "restart") and not rbac_manager.has_permission(uid, "power", iid):
+            raise HTTPException(status_code=403, detail="Permiso denegado: se requiere 'power' para ejecutar esta acción.")
+        if action in ("command", "rcon") and not rbac_manager.has_permission(uid, "console", iid):
+            raise HTTPException(status_code=403, detail="Permiso denegado: se requiere 'console' para ejecutar comandos RCON.")
+
     return await task_scheduler.execute_task_action(
-        {"action": payload.get("action", ""), "command": payload.get("command", ""), "name": "Ejecución Manual"}
+        {"action": action, "command": command, "name": "Ejecución Manual"}
     )

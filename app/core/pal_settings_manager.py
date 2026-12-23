@@ -103,6 +103,21 @@ class PalSettingsManager:
     def config_dir(self) -> Path:
         if self._custom_config_dir is not None:
             return self._custom_config_dir
+        try:
+            from app.core.instance_context import get_current_instance_id
+            from app.core.instance_registry import instance_registry
+            iid = get_current_instance_id()
+            registered = instance_registry.list_ids()
+            rt = instance_registry.resolve_runtime(iid)
+            if rt is not None:
+                if iid == "main" or len(registered) == 1:
+                    return settings.palworld_data_dir / "Pal" / "Saved" / "Config" / "LinuxServer"
+                return rt.get_paths()["config_dir"]
+            if iid and iid != "main" and registered:
+                from fastapi import HTTPException
+                raise HTTPException(status_code=404, detail=f"Instancia no encontrada: {iid}")
+        except ImportError:
+            pass
         return settings.palworld_data_dir / "Pal" / "Saved" / "Config" / "LinuxServer"
 
     @config_dir.setter
@@ -143,13 +158,22 @@ class PalSettingsManager:
         content = match.group(1).strip()
         items: Dict[str, Any] = {}
 
-        # Tokenizador simple que respeta strings entrecomillados y arrays entre paréntesis
+        # Tokenizador simple que respeta strings entrecomillados (incluyendo \") y arrays entre paréntesis
         in_quotes = False
         in_paren = False
+        escaped = False
         current_token = []
         tokens = []
 
         for char in content:
+            if escaped:
+                current_token.append(char)
+                escaped = False
+                continue
+            if char == "\\" and in_quotes:
+                escaped = True
+                current_token.append(char)
+                continue
             if char == '"':
                 in_quotes = not in_quotes
                 current_token.append(char)
@@ -207,30 +231,50 @@ class PalSettingsManager:
             print(f"[PalSettingsManager] Error leyendo settings: {e}")
             return dict(DEFAULT_PALWORLD_SETTINGS)
 
+    _ALLOWED_DIFFICULTY = frozenset({"None", "Casual", "Normal", "Hard", "VeryHard"})
+    _ALLOWED_DEATH_PENALTY = frozenset({"None", "Item", "ItemAndEquipment", "All", "AllAndPal"})
+    _ARRAY_KEYS = frozenset({"CrossplayPlatforms"})
+    _VALID_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
+
     def format_value(self, key: str, val: Any) -> str:
-        """Formatea un valor según el formato requerido por Unreal Engine en PalWorldSettings.ini."""
+        """Formatea y valida un valor según Unreal Engine en PalWorldSettings.ini."""
+        if not self._VALID_KEY_RE.fullmatch(str(key or "")):
+            raise ValueError(f"Nombre de clave INI inválido: {key!r}")
         if isinstance(val, bool):
             return "True" if val else "False"
         if isinstance(val, (int, float)):
             if isinstance(val, float):
                 return f"{val:.6f}" if abs(val - int(val)) > 0.000001 else f"{val:.1f}"
             return str(val)
-        val_str = str(val).strip()
+        val_str = str(val)
+        if "\r" in val_str or "\n" in val_str or "\x00" in val_str:
+            raise ValueError(f"Caracteres de control no permitidos en '{key}'.")
+        val_str = val_str.strip()
         if val_str.lower() in ("true", "false"):
             return "True" if val_str.lower() == "true" else "False"
-        # Arrays como CrossplayPlatforms=(Steam,Xbox,PS5,Mac)
-        if val_str.startswith("(") and val_str.endswith(")"):
+        # Arrays permitidos solo para claves de tipo array (ej. CrossplayPlatforms=(Steam,Xbox,PS5,Mac))
+        if key in self._ARRAY_KEYS and val_str.startswith("(") and val_str.endswith(")"):
+            if not re.fullmatch(r"\([A-Za-z0-9_,]*\)", val_str):
+                raise ValueError(f"Valor de array inválido para '{key}'.")
             return val_str
         # Si es número en string
         if re.match(r"^-?\d+$", val_str):
             return val_str
         if re.match(r"^-?\d+\.\d+$", val_str):
             return val_str
-        # Identificadores simples como Difficulty=None o DeathPenalty=Item
-        if key in ("Difficulty", "DeathPenalty") and not val_str.startswith('"'):
-            return val_str
-        # Cadenas de texto van entrecomilladas
-        clean = val_str.replace('"', '\\"')
+        # Identificadores simples con allowlist estricta
+        if key == "Difficulty":
+            clean_id = val_str.strip('"')
+            if clean_id not in self._ALLOWED_DIFFICULTY:
+                raise ValueError(f"Valor de Difficulty no permitido: {clean_id!r}")
+            return clean_id
+        if key == "DeathPenalty":
+            clean_id = val_str.strip('"')
+            if clean_id not in self._ALLOWED_DEATH_PENALTY:
+                raise ValueError(f"Valor de DeathPenalty no permitido: {clean_id!r}")
+            return clean_id
+        # Cadenas de texto van entrecomilladas y con escape de \ y "
+        clean = val_str.replace("\\", "\\\\").replace('"', '\\"')
         return f'"{clean}"'
 
     def write_all_settings(self, settings_dict: Dict[str, Any]) -> bool:
@@ -255,6 +299,9 @@ class PalSettingsManager:
 
     def update_settings(self, updates: Dict[str, Any]) -> bool:
         """Actualiza parámetros específicos preservando el resto."""
+        for k, v in updates.items():
+            # Validar antes de escribir para fallar rápido con ValueError -> 400
+            self.format_value(k, v)
         current = self.read_settings()
         current.update(updates)
         return self.write_all_settings(current)

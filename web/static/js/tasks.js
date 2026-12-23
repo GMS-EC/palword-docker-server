@@ -9,6 +9,24 @@ const Tasks = {
   init() {
     if (this._initialized) return;
     this._initialized = true;
+    const tbody = document.getElementById('tasks-table-body');
+    if (tbody) {
+      tbody.addEventListener('change', (e) => {
+        const chk = e.target.closest('input[data-task-toggle]');
+        if (!chk) return;
+        this.toggleTask(chk.getAttribute('data-task-toggle'), chk.checked);
+      });
+      tbody.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-task-action]');
+        if (!btn) return;
+        const action = btn.getAttribute('data-task-action');
+        const id = btn.getAttribute('data-task-id');
+        if (!id) return;
+        if (action === 'edit') this.openEditModal(id);
+        else if (action === 'run') this.runTaskNow(id);
+        else if (action === 'delete') this.deleteTask(id);
+      });
+    }
     this.loadTasks();
     window.addEventListener('pw:language_changed', () => {
       if ((typeof App === 'undefined' || App.activeTab === 'tasks') && document.getElementById('tasks-table-body')) {
@@ -109,7 +127,8 @@ const Tasks = {
       const commandDisplay = this.getCommandDisplay(t);
       const intervalDisplay = this.getIntervalDisplay(t);
       const nameDisplay = t.name || this.tr('t_tasks_unnamed', 'Sin nombre');
-      const nextRunDisplay = isEnabled && t.next_run ? t.next_run : '<span style="color:var(--text-dim);">' + this.tr('t_tasks_disabled', 'Deshabilitada') + '</span>';
+      const nextRunDisplay = isEnabled && t.next_run ? this.escapeHtml(String(t.next_run)) : '<span style="color:var(--text-dim);">' + this.escapeHtml(this.tr('t_tasks_disabled', 'Deshabilitada')) + '</span>';
+      const safeId = this.escapeHtml(String(t.id || ''));
       const editTitle = this.tr('t_tasks_action_edit', 'Editar tarea');
       const runTitle = this.tr('t_tasks_action_run', 'Ejecutar ahora');
       const deleteTitle = this.tr('t_tasks_action_delete', 'Eliminar tarea');
@@ -118,7 +137,7 @@ const Tasks = {
         <tr class="task-row">
           <td style="text-align: center;">
             <label class="toggle-switch-compact">
-              <input type="checkbox" ${isEnabled ? 'checked' : ''} onchange="Tasks.toggleTask('${t.id}', this.checked)">
+              <input type="checkbox" ${isEnabled ? 'checked' : ''} data-task-toggle="${safeId}">
               <span class="slider-compact"></span>
             </label>
           </td>
@@ -137,13 +156,13 @@ const Tasks = {
           </td>
           <td style="text-align: center;">
             <div style="display: inline-flex; gap: 6px; align-items: center;">
-              <button class="btn-action-task edit" title="${this.escapeHtml(editTitle)}" data-i18n-title="t_tasks_action_edit" onclick="Tasks.openEditModal('${t.id}')">
+              <button class="btn-action-task edit" title="${this.escapeHtml(editTitle)}" data-i18n-title="t_tasks_action_edit" data-task-action="edit" data-task-id="${safeId}">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
               </button>
-              <button class="btn-action-task run" title="${this.escapeHtml(runTitle)}" data-i18n-title="t_tasks_action_run" onclick="Tasks.runTaskNow('${t.id}')">
+              <button class="btn-action-task run" title="${this.escapeHtml(runTitle)}" data-i18n-title="t_tasks_action_run" data-task-action="run" data-task-id="${safeId}">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
               </button>
-              <button class="btn-action-task delete" title="${this.escapeHtml(deleteTitle)}" data-i18n-title="t_tasks_action_delete" onclick="Tasks.deleteTask('${t.id}')">
+              <button class="btn-action-task delete" title="${this.escapeHtml(deleteTitle)}" data-i18n-title="t_tasks_action_delete" data-task-action="delete" data-task-id="${safeId}">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
               </button>
             </div>

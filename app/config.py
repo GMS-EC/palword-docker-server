@@ -255,13 +255,20 @@ class Settings:
         key_file = self.state_dir / ".secret_key"
         existing = self._read_persisted_secret_key()
         if existing:
+            try:
+                if not key_file.is_symlink() and key_file.exists():
+                    os.chmod(key_file, 0o600)
+            except OSError:
+                pass
             self.secret_key = existing
             self.runtime_config["secret_key"] = existing
             return existing
 
         self.state_dir.mkdir(parents=True, exist_ok=True)
         if not key_file.is_symlink():
-            key_file.write_text(self.secret_key + "\n", encoding="utf-8")
+            fd = os.open(str(key_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(self.secret_key + "\n")
             try:
                 os.chmod(key_file, 0o600)
             except OSError:
@@ -620,12 +627,17 @@ class Settings:
                 worker.start()
             return self._disk_usage_bytes
 
+    def invalidate_disk_usage_cache(self) -> None:
+        with self._disk_usage_lock:
+            self._disk_usage_ts = 0.0
+
     def check_disk_quota(self, additional_bytes: int = 0) -> Tuple[bool, int, int]:
         """Devuelve (allowed, used_bytes, quota_bytes)."""
         quota = self.disk_quota_bytes
         if quota <= 0:
             return True, 0, 0
-        used = self.get_app_disk_usage_bytes()
+        force = (self._disk_usage_ts == 0.0)
+        used = self.get_app_disk_usage_bytes(force_refresh=force)
         add = max(0, int(additional_bytes or 0))
         return (used + add) <= quota, used, quota
 

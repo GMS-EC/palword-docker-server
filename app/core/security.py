@@ -1,11 +1,15 @@
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
+import re
 import secrets
+import socket
 import time
 from typing import Any, Dict, Optional, Tuple
+from urllib.parse import urlparse
 
 from fastapi import HTTPException, Request, status
 
@@ -29,27 +33,133 @@ def is_auth_bypassed() -> bool:
     return os.getenv("ALLOW_EMPTY_PASSWORD", "").strip().lower() in ("1", "true", "yes")
 
 
+def _trust_proxy_headers() -> bool:
+    return os.getenv("TRUST_PROXY_HEADERS", "").strip().lower() in ("1", "true", "yes")
+
+
 def is_https_request(request: Request) -> bool:
-    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
-    if proto == "https":
-        return True
+    if _trust_proxy_headers():
+        proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+        if proto == "https":
+            return True
     return str(getattr(request.url, "scheme", "") or "").lower() == "https"
 
 
 def get_trusted_client_ip(request: Request) -> str:
-    """Extrae la IP del cliente; solo confía en X-Forwarded-For si TRUST_PROXY_HEADERS=true."""
-    trust_proxy = os.getenv("TRUST_PROXY_HEADERS", "").strip().lower() in ("1", "true", "yes")
-    if trust_proxy:
+    """Extrae la IP del cliente; solo confía en headers de proxy si TRUST_PROXY_HEADERS=true."""
+    if _trust_proxy_headers():
+        cf_ip = (request.headers.get("cf-connecting-ip") or "").strip()
+        if cf_ip:
+            return cf_ip
+        real_ip = (request.headers.get("x-real-ip") or "").strip()
+        if real_ip:
+            return real_ip
         fwd = request.headers.get("x-forwarded-for")
         if fwd:
-            first = fwd.split(",")[0].strip()
-            if first:
-                return first
+            hops = [h.strip() for h in fwd.split(",") if h.strip()]
+            if hops:
+                try:
+                    trusted_hops = max(1, int(os.getenv("TRUSTED_PROXY_HOPS", "1") or "1"))
+                except ValueError:
+                    trusted_hops = 1
+                idx = max(0, len(hops) - trusted_hops)
+                return hops[idx]
     return request.client.host if request.client else "unknown"
 
 
 def get_client_ip(request: Request) -> str:
     return get_trusted_client_ip(request)
+
+
+_DISCORD_WEBHOOK_HOSTS = frozenset({
+    "discord.com",
+    "discordapp.com",
+    "ptb.discord.com",
+    "canary.discord.com",
+})
+_DISCORD_WEBHOOK_PATH_RE = re.compile(r"^/api/webhooks/\d+/[A-Za-z0-9._-]+$")
+_TELEGRAM_TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{20,80}$")
+_TELEGRAM_CHAT_ID_RE = re.compile(r"^(-?\d{1,20}|@[A-Za-z0-9_]{5,32})$")
+
+
+def reject_header_crlf(value: str, field_name: str = "campo") -> str:
+    val = str(value or "")
+    if "\r" in val or "\n" in val or "\x00" in val:
+        raise ValueError(f"Caracteres de control no permitidos en {field_name}.")
+    return val
+
+
+def validate_discord_webhook_url(url: str) -> str:
+    clean = reject_header_crlf(url, "Discord Webhook URL").strip()
+    if not clean:
+        return ""
+    parsed = urlparse(clean)
+    if parsed.scheme.lower() != "https":
+        raise ValueError("La URL del webhook de Discord debe usar HTTPS.")
+    host = (parsed.hostname or "").lower()
+    if host not in _DISCORD_WEBHOOK_HOSTS:
+        raise ValueError("Host de webhook de Discord no permitido.")
+    if parsed.port not in (None, 443):
+        raise ValueError("Puerto no permitido en webhook de Discord.")
+    if not _DISCORD_WEBHOOK_PATH_RE.fullmatch(parsed.path or ""):
+        raise ValueError("Ruta de webhook de Discord inválida.")
+    return clean
+
+
+def validate_telegram_token(token: str) -> str:
+    clean = reject_header_crlf(token, "Bot Token de Telegram").strip()
+    if not clean:
+        return ""
+    if not _TELEGRAM_TOKEN_RE.fullmatch(clean):
+        raise ValueError("Formato de Bot Token de Telegram inválido.")
+    return clean
+
+
+def validate_telegram_chat_id(chat_id: str) -> str:
+    clean = reject_header_crlf(chat_id, "Chat ID de Telegram").strip()
+    if not clean:
+        return ""
+    if not _TELEGRAM_CHAT_ID_RE.fullmatch(clean):
+        raise ValueError("Formato de Chat ID de Telegram inválido.")
+    return clean
+
+
+def validate_outbound_host(host: str, port: int, *, resolve_dns: bool = True) -> Tuple[str, int]:
+    clean_host = reject_header_crlf(host, "host").strip()
+    if not clean_host or any(ch.isspace() for ch in clean_host) or "/" in clean_host:
+        raise ValueError("Host saliente inválido.")
+    try:
+        port_num = int(port)
+    except (TypeError, ValueError):
+        raise ValueError("Puerto saliente inválido.")
+    if not (1 <= port_num <= 65535):
+        raise ValueError("El puerto debe estar entre 1 y 65535.")
+
+    # Reject literal non-global IPs immediately
+    try:
+        ip_obj = ipaddress.ip_address(clean_host.strip("[]"))
+        if not ip_obj.is_global:
+            raise ValueError("No se permite conectar a direcciones IP privadas, loopback o reservadas.")
+        return clean_host, port_num
+    except ValueError as exc:
+        if "privadas" in str(exc):
+            raise
+
+    low = clean_host.lower()
+    if low in ("localhost", "localhost.localdomain") or low.endswith(".local"):
+        raise ValueError("No se permite conectar a hosts locales o internos.")
+
+    if resolve_dns:
+        try:
+            infos = socket.getaddrinfo(clean_host, port_num, type=socket.SOCK_STREAM)
+            for info in infos:
+                addr = info[4][0]
+                ip_obj = ipaddress.ip_address(addr)
+                if not ip_obj.is_global:
+                    raise ValueError("El host resuelve a una dirección IP privada, loopback o reservada.")
+        except socket.gaierror:
+            pass
+    return clean_host, port_num
 
 
 def _prune_ip_security_tracker(now: float) -> None:

@@ -261,7 +261,7 @@
     } catch (_) {}
   }
 
-  function syncSummaryKpis() {
+  function syncSummaryKpis(skipFetch) {
     const instances = state.instances;
     const onlineNodes = instances.filter(function (i) {
       return normalizeStatus(i.status) === "RUNNING";
@@ -294,7 +294,9 @@
       updatedEl.textContent = tr("hub.updated_at", { time: timeStr }, "Actualizado: " + timeStr);
     }
 
-    refreshHubGlobalMetrics();
+    if (!skipFetch) {
+      refreshHubGlobalMetrics();
+    }
   }
 
   function renderHubCards() {
@@ -604,9 +606,9 @@
       } finally {
         state.isSyncingMode = false;
       }
+    } else {
+      loadHubCards(true);
     }
-
-    loadHubCards(true);
   }
 
   function enterServerView(instanceId, targetTab) {
@@ -979,7 +981,7 @@
     });
 
     window.addEventListener("pw:language_changed", function () {
-      syncSummaryKpis();
+      syncSummaryKpis(true);
       renderHubCards();
     });
 

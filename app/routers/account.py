@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, Dict, Optional
 
@@ -129,8 +130,10 @@ async def api_auth_me(request: Request):
         raise HTTPException(status_code=401, detail="No autorizado.")
     user = actor.get("user") or {}
     uid = int(user.get("id", 0))
+    from app.core.instance_context import get_current_instance_id
+    active_iid = get_current_instance_id() or "main"
     perms = ["*"] if (actor.get("legacy_full_access") or user.get("is_owner")) else sorted(
-        rbac_manager.get_effective_permissions(uid)
+        rbac_manager.get_effective_permissions(uid, instance_id=active_iid)
     )
     mfa_state = db.get_user_mfa_state(uid) if uid > 0 else {"totp_enabled": False, "passkeys_count": 0}
     return {
@@ -307,7 +310,8 @@ async def api_passkey_register_verify(req: PasskeyRegisterVerifyRequest, request
             req.challenge_id, int(user["id"]), req.credential
         )
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        logging.getLogger("palworldmanager.mfa").warning("Passkey register error: %s", exc)
+        raise HTTPException(status_code=400, detail="No se pudo verificar el registro de la passkey.")
     pk = db.add_user_passkey(int(user["id"]), cred_id, pub_b64, sign_count, req.name or "Passkey", transports)
     pk.pop("public_key_b64", None)
     return {"success": True, "passkey": pk}
@@ -323,6 +327,10 @@ async def api_delete_passkey(passkey_id: int, request: Request):
 
 @router.post("/api/auth/passkeys/login/options")
 async def api_passkey_login_options(req: PasskeyLoginOptionsRequest, request: Request):
+    client_ip = get_trusted_client_ip(request)
+    allowed, remaining = check_login_rate_limit(client_ip)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=f"Demasiados intentos. Espere {remaining}s.")
     if not is_webauthn_available():
         raise HTTPException(status_code=501, detail="WebAuthn no está disponible en este entorno.")
     allow = None
@@ -336,14 +344,22 @@ async def api_passkey_login_options(req: PasskeyLoginOptionsRequest, request: Re
 
 @router.post("/api/auth/passkeys/login/verify")
 async def api_passkey_login_verify(req: PasskeyLoginVerifyRequest, request: Request, response: Response):
+    client_ip = get_trusted_client_ip(request)
+    allowed, remaining = check_login_rate_limit(client_ip)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=f"Demasiados intentos fallidos. Espere {remaining}s.")
     cred_id = str(req.credential.get("id") or "").strip().rstrip("=")
     stored = db.get_passkey_by_credential_id(cred_id)
     if not stored:
+        record_failed_login(client_ip)
         raise HTTPException(status_code=401, detail="Passkey no reconocida.")
     try:
         new_count = verify_passkey_login(req.challenge_id, req.credential, stored)
     except Exception as exc:
-        raise HTTPException(status_code=401, detail=str(exc))
+        record_failed_login(client_ip)
+        logging.getLogger("palworldmanager.mfa").warning("Passkey login verify error: %s", exc)
+        raise HTTPException(status_code=401, detail="No se pudo verificar la passkey.")
+    reset_failed_login(client_ip)
     db.update_passkey_usage(stored["credential_id"], new_count)
     user = rbac_manager.get_user(int(stored["user_id"]))
     if not user or not user.get("is_active"):

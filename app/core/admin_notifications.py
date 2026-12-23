@@ -65,13 +65,15 @@ class AdminNotificationsService:
         db_obj = self._get_db()
         current = self.get_telegram_raw_config()
 
+        from app.core.security import validate_telegram_chat_id, validate_telegram_token
         new_tok = payload.get("bot_token")
-        plain_tok = current.get("bot_token", "") if (new_tok is None or str(new_tok).strip() == "") else str(new_tok).strip()
+        plain_tok = current.get("bot_token", "") if (new_tok is None or str(new_tok).strip() == "") else validate_telegram_token(str(new_tok).strip())
+        chat_id = validate_telegram_chat_id(str(payload.get("chat_id", current["chat_id"]) or "").strip())
 
         to_store = {
             "enabled": bool(payload.get("enabled", current["enabled"])),
             "bot_token": db_obj.encrypt_value(plain_tok) if plain_tok else "",
-            "chat_id": str(payload.get("chat_id", current["chat_id"]) or "").strip(),
+            "chat_id": chat_id,
             "notify_crashes": bool(payload.get("notify_crashes", current["notify_crashes"])),
             "notify_security": bool(payload.get("notify_security", current["notify_security"])),
         }
@@ -87,9 +89,15 @@ class AdminNotificationsService:
         if not bot_token or not chat_id:
             return False, "Falta Bot Token o Chat ID de Telegram.", chat_id
 
+        from app.core.security import validate_telegram_chat_id, validate_telegram_token
+        try:
+            bot_token = validate_telegram_token(bot_token)
+            chat_id = validate_telegram_chat_id(chat_id)
+        except ValueError as exc:
+            return False, str(exc), chat_id
         url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
                 res = await client.post(url, json={"chat_id": chat_id, "text": text})
             if res.status_code == 200:
                 return True, "", chat_id
@@ -97,10 +105,13 @@ class AdminNotificationsService:
             try:
                 detail = str(res.json().get("description") or "")
             except Exception:
-                detail = res.text[:200]
+                detail = ""
             return False, f"Telegram HTTP {res.status_code}: {detail}".strip(), chat_id
         except Exception as exc:
-            return False, str(exc), chat_id
+            msg_err = str(exc)
+            if bot_token and bot_token in msg_err:
+                msg_err = msg_err.replace(bot_token, "[REDACTED]")
+            return False, msg_err, chat_id
 
     async def send_test_smtp(self, recipient: str = "") -> Dict[str, Any]:
         subject = "[Palworld Server Manager] Correo de prueba SMTP"

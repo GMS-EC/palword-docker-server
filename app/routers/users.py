@@ -205,9 +205,16 @@ async def api_create_user(req: UserCreateRequest, request: Request):
     return {"success": True, "user": _format_user_response(user)}
 
 
+def _guard_owner_target(actor: Dict[str, Any], user_id: int) -> None:
+    target = rbac_manager.get_user(user_id)
+    if target and target.get("is_owner") and not _is_actor_owner(actor):
+        raise HTTPException(status_code=403, detail="Solo un owner puede modificar cuentas owner.")
+
+
 @router.put("/api/users/{user_id}")
 async def api_update_user(user_id: int, req: UserUpdateRequest, request: Request):
     actor = _get_actor_or_401(request)
+    _guard_owner_target(actor, user_id)
     _enforce_user_assignment_anti_escalation(
         actor,
         role_id=req.role_id,
@@ -239,8 +246,11 @@ async def api_update_user(user_id: int, req: UserUpdateRequest, request: Request
 @router.post("/api/users/{user_id}/password")
 async def api_change_user_password(user_id: int, req: UserPasswordChangeRequest, request: Request):
     actor = _get_actor_or_401(request)
+    _guard_owner_target(actor, user_id)
     is_self = int(actor.get("user", {}).get("id", -1)) == int(user_id)
-    if is_self and not _is_actor_owner(actor) and req.current_password is not None:
+    if is_self and not _is_actor_owner(actor):
+        if not req.current_password:
+            raise HTTPException(status_code=400, detail="Debe proporcionar la contraseña actual.")
         if not rbac_manager.verify_user_password(user_id, req.current_password):
             raise HTTPException(status_code=400, detail="Contraseña actual incorrecta.")
     try:
@@ -252,7 +262,9 @@ async def api_change_user_password(user_id: int, req: UserPasswordChangeRequest,
 
 
 @router.post("/api/users/{user_id}/revoke-sessions")
-async def api_revoke_user_sessions(user_id: int):
+async def api_revoke_user_sessions(user_id: int, request: Request):
+    actor = _get_actor_or_401(request)
+    _guard_owner_target(actor, user_id)
     new_tv = revoke_user_sessions(user_id)
     if new_tv is None:
         raise HTTPException(status_code=404, detail="Usuario no encontrado.")
@@ -261,7 +273,9 @@ async def api_revoke_user_sessions(user_id: int):
 
 
 @router.delete("/api/users/{user_id}")
-async def api_delete_user(user_id: int):
+async def api_delete_user(user_id: int, request: Request):
+    actor = _get_actor_or_401(request)
+    _guard_owner_target(actor, user_id)
     try:
         rbac_manager.delete_user(user_id)
     except AntiLockoutError as exc:

@@ -80,14 +80,21 @@ class MailerService:
         if port_val < 1 or port_val > 65535:
             raise ValueError("El puerto SMTP debe estar entre 1 y 65535.")
 
+        from app.core.security import reject_header_crlf, validate_outbound_host
+        host_raw = str(payload.get("host", current["host"]) or "").strip()
+        if host_raw:
+            host_raw, port_val = validate_outbound_host(host_raw, port_val, resolve_dns=False)
+        from_email = reject_header_crlf(str(payload.get("from_email", current["from_email"]) or "").strip(), "from_email")
+        to_email = reject_header_crlf(str(payload.get("to_email", current["to_email"]) or "").strip(), "to_email")
+
         to_store = {
             "enabled": bool(payload.get("enabled", current["enabled"])),
-            "host": str(payload.get("host", current["host"]) or "").strip(),
+            "host": host_raw,
             "port": port_val,
             "username": str(payload.get("username", current["username"]) or "").strip(),
             "password": db_obj.encrypt_value(plain_pwd) if plain_pwd else "",
-            "from_email": str(payload.get("from_email", current["from_email"]) or "").strip(),
-            "to_email": str(payload.get("to_email", current["to_email"]) or "").strip(),
+            "from_email": from_email,
+            "to_email": to_email,
             "use_tls": bool(payload.get("use_tls", current["use_tls"])),
             "use_ssl": bool(payload.get("use_ssl", current["use_ssl"])),
         }
@@ -95,14 +102,20 @@ class MailerService:
         return self.get_public_config()
 
     def _send_sync(self, cfg: Dict[str, Any], recipient: str, subject: str, body: str) -> Tuple[bool, str]:
-        host = str(cfg.get("host") or "").strip()
-        if not host:
+        from app.core.security import reject_header_crlf, validate_outbound_host
+        host_raw = str(cfg.get("host") or "").strip()
+        if not host_raw:
             return False, "El servidor SMTP (host) no está configurado."
-        to_addr = str(recipient or cfg.get("to_email") or "").strip()
-        if not to_addr:
+        to_addr_raw = str(recipient or cfg.get("to_email") or "").strip()
+        if not to_addr_raw:
             return False, "Debes indicar un correo destinatario."
-        from_addr = str(cfg.get("from_email") or cfg.get("username") or "pw-manager@localhost").strip()
-        port = int(cfg.get("port") or 587)
+        try:
+            host, port = validate_outbound_host(host_raw, int(cfg.get("port") or 587), resolve_dns=True)
+            to_addr = reject_header_crlf(to_addr_raw, "to_email")
+            from_addr = reject_header_crlf(str(cfg.get("from_email") or cfg.get("username") or "pw-manager@localhost").strip(), "from_email")
+            safe_subject = reject_header_crlf(subject, "subject")
+        except ValueError as exc:
+            return False, str(exc)
         username = str(cfg.get("username") or "").strip()
         password = str(cfg.get("password") or "")
         use_ssl = bool(cfg.get("use_ssl", False)) or port == 465
@@ -111,7 +124,7 @@ class MailerService:
         msg = EmailMessage()
         msg["From"] = from_addr
         msg["To"] = to_addr
-        msg["Subject"] = subject
+        msg["Subject"] = safe_subject
         msg.set_content(body)
 
         try:

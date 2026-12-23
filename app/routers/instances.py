@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
+import logging
 import os
 import re
 import tempfile
@@ -11,7 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import psutil
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
@@ -72,12 +74,65 @@ class InstanceUpdateRequest(BaseModel):
     enabled: Optional[bool] = None
 
 
+_RFC1123_HOST_RE = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+)
+
+
 def _sanitize_public_address(raw: Optional[str]) -> str:
     val = str(raw or "").strip()
-    if any(ch in val for ch in ("\r", "\n", "\x00", " ")):
+    if not val:
+        return ""
+    if "://" in val or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in val):
         raise HTTPException(
             status_code=400,
-            detail="Dirección pública (Playit.gg / Dominio) inválida: no se permiten espacios ni saltos de línea.",
+            detail="Dirección pública (Playit.gg / Dominio) inválida: use solo host o host:puerto sin espacios ni esquemas.",
+        )
+    if "/" in val or "?" in val or "#" in val or "@" in val:
+        raise HTTPException(
+            status_code=400,
+            detail="Dirección pública (Playit.gg / Dominio) inválida: caracteres no permitidos.",
+        )
+    host_part = val
+    port_part: Optional[str] = None
+    if val.startswith("["):
+        end_idx = val.find("]")
+        if end_idx == -1:
+            raise HTTPException(status_code=400, detail="Dirección IPv6 inválida.")
+        host_part = val[1:end_idx]
+        rest = val[end_idx + 1:]
+        if rest:
+            if not rest.startswith(":"):
+                raise HTTPException(status_code=400, detail="Formato de host:puerto inválido.")
+            port_part = rest[1:]
+    elif ":" in val:
+        if val.count(":") == 1:
+            host_part, port_part = val.split(":", 1)
+        else:
+            # Bare IPv6 literal
+            try:
+                ipaddress.ip_address(val)
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Dirección pública inválida.")
+            return val
+
+    if port_part is not None:
+        if not port_part.isdigit():
+            raise HTTPException(status_code=400, detail="Puerto público inválido.")
+        pnum = int(port_part)
+        if not (1 <= pnum <= 65535):
+            raise HTTPException(status_code=400, detail="El puerto público debe estar entre 1 y 65535.")
+
+    is_ip = False
+    try:
+        ipaddress.ip_address(host_part)
+        is_ip = True
+    except ValueError:
+        pass
+    if not is_ip and not _RFC1123_HOST_RE.fullmatch(host_part):
+        raise HTTPException(
+            status_code=400,
+            detail="Dirección pública (Playit.gg / Dominio) inválida: host no cumple formato de dominio o IP.",
         )
     return val
 
@@ -154,8 +209,14 @@ async def api_list_instances(request: Request):
 
 
 @router.post("/start-all")
-async def api_start_all_instances():
-    items = instance_registry.list_runtimes()
+async def api_start_all_instances(request: Request):
+    actor = rbac_manager.resolve_request_actor(request)
+    is_priv = bool(actor and (actor.get("legacy_full_access") or actor.get("user", {}).get("is_owner")))
+    uid = int(actor["user"]["id"]) if (actor and actor.get("user", {}).get("id") is not None) else -1
+    items = [
+        it for it in instance_registry.list_runtimes()
+        if is_priv or (uid > 0 and rbac_manager.has_permission(uid, "power", it["id"]))
+    ]
     results = []
     for it in items:
         iid = it["id"]
@@ -173,8 +234,14 @@ async def api_start_all_instances():
 
 
 @router.post("/stop-all")
-async def api_stop_all_instances():
-    items = instance_registry.list_runtimes()
+async def api_stop_all_instances(request: Request):
+    actor = rbac_manager.resolve_request_actor(request)
+    is_priv = bool(actor and (actor.get("legacy_full_access") or actor.get("user", {}).get("is_owner")))
+    uid = int(actor["user"]["id"]) if (actor and actor.get("user", {}).get("id") is not None) else -1
+    items = [
+        it for it in instance_registry.list_runtimes()
+        if is_priv or (uid > 0 and rbac_manager.has_permission(uid, "power", it["id"]))
+    ]
     results = []
     for it in items:
         iid = it["id"]
@@ -341,29 +408,59 @@ async def api_update_instance(instance_id: str, req: InstanceUpdateRequest):
 
 
 @router.delete("/{instance_id}")
-async def api_delete_instance(instance_id: str):
+async def api_delete_instance(instance_id: str, request: Request, response: Response):
     if not instance_registry.has(instance_id):
         raise HTTPException(status_code=404, detail="Instancia no encontrada.")
-    if process_manager.get_status(instance_id) in ("RUNNING", "STARTING"):
+    cur_status = process_manager.get_status(instance_id)
+    if cur_status in ("INSTALLING", "STOPPING"):
+        raise HTTPException(
+            status_code=409,
+            detail=f"No se puede eliminar la instancia mientras está en estado '{cur_status}'.",
+        )
+    if cur_status in ("RUNNING", "STARTING"):
         tok = set_current_instance_id(instance_id)
         try:
             await process_manager.stop_server(grace_seconds=10)
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger("palworldmanager.instances").warning("Error deteniendo '%s' antes de eliminar: %s", instance_id, exc)
         finally:
             reset_current_instance_id(tok)
+        if process_manager.get_status(instance_id) != "OFFLINE":
+            raise HTTPException(
+                status_code=409,
+                detail="No se pudo detener la instancia antes de eliminarla. Inténtelo de nuevo.",
+            )
     instance_registry.unregister(instance_id)
     await asyncio.to_thread(db.delete_instance, instance_id)
+    try:
+        def _cleanup_members() -> None:
+            with db._connection(write=True) as conn:
+                conn.execute("DELETE FROM instance_members WHERE instance_id = ?", (instance_id,))
+        await asyncio.to_thread(_cleanup_members)
+    except Exception:
+        pass
+    if request.cookies.get("pw_instance") == instance_id:
+        response.delete_cookie("pw_instance")
     activity_manager.log("Instancias", f"Instancia eliminada: {instance_id}")
     return {"success": True, "deleted": instance_id}
 
 
 @system_router.get("/monitor")
-async def api_system_monitor():
+async def api_system_monitor(request: Request):
     metrics = await metrics_manager.get_current_metrics_async()
     net = await asyncio.to_thread(metrics_manager.get_network_stats)
     players_online = len(player_manager._current_online)
-    instances = instance_registry.list_runtimes()
+    actor = rbac_manager.resolve_request_actor(request)
+    is_priv = bool(actor and (actor.get("legacy_full_access") or actor.get("user", {}).get("is_owner")))
+    uid = int(actor["user"]["id"]) if (actor and actor.get("user", {}).get("id") is not None) else -1
+    all_instances = instance_registry.list_runtimes()
+    if is_priv:
+        instances = all_instances
+    elif uid > 0:
+        accessible = set(rbac_manager.get_accessible_instances(uid))
+        instances = [it for it in all_instances if it["id"] in accessible] if "*" not in accessible else all_instances
+    else:
+        instances = []
     online_instances = 0
     for it in instances:
         st = process_manager.get_status(it["id"])
@@ -400,11 +497,12 @@ async def api_system_db_backup():
     try:
         await asyncio.to_thread(db.create_backup_file, tmp_path)
     except Exception as exc:
+        logging.getLogger("palworldmanager.instances").error("Error generando respaldo de BD: %s", exc)
         try:
             tmp_path.unlink(missing_ok=True)
         except OSError:
             pass
-        raise HTTPException(status_code=500, detail=f"Error generando respaldo de BD: {exc}")
+        raise HTTPException(status_code=500, detail="Error interno generando el respaldo de la base de datos.")
 
     ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     filename = f"palworldmanager_{ts}.db"

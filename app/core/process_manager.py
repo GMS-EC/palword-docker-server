@@ -31,6 +31,9 @@ class ProcessManager:
         self._reader_task: Optional[asyncio.Task] = None
         self._log_file_task: Optional[asyncio.Task] = None
         self._install_task: Optional[asyncio.Task] = None
+        self._install_process: Optional[asyncio.subprocess.Process] = None
+        self._lifecycle_lock: Optional[asyncio.Lock] = None
+        self._skip_update_once: bool = False
         self._installing_instance_id: Optional[str] = None
         self._last_install_error: Optional[str] = None
         self.started_at: Optional[float] = None
@@ -46,12 +49,17 @@ class ProcessManager:
         paths = instance_registry.resolve_paths(instance_id)
         return paths.get("palworld_data_dir", settings.palworld_data_dir)
 
+    def _get_lifecycle_lock(self) -> asyncio.Lock:
+        if self._lifecycle_lock is None:
+            self._lifecycle_lock = asyncio.Lock()
+        return self._lifecycle_lock
+
     def is_installed(self, instance_id: Optional[str] = None) -> bool:
         """Verifica si los binarios del servidor de Palworld están instalados."""
         data_dir = self._get_install_dir(instance_id)
         server_sh = data_dir / "PalServer.sh"
         shipping_bin = data_dir / "Pal" / "Binaries" / "Linux" / "PalServer-Linux-Shipping"
-        return server_sh.exists() or shipping_bin.exists()
+        return (server_sh.is_file() and server_sh.stat().st_size > 0) or (shipping_bin.is_file() and shipping_bin.stat().st_size > 0)
 
     def is_installing(self) -> bool:
         """Retorna True si existe una descarga/instalación de SteamCMD en curso."""
@@ -453,6 +461,7 @@ class ProcessManager:
                 )
                 self._installing_instance_id = None
                 self._install_task = None
+                self._skip_update_once = True
                 start_res = await self._launch_installed_server(instance_id=instance_id)
                 if not start_res.get("success"):
                     err_msg = start_res.get("message") or "No se pudo arrancar el servidor tras la instalación."
@@ -512,9 +521,24 @@ class ProcessManager:
             ini = pal_settings_manager.read_settings()
             runtime = settings.runtime_config
 
-            game_port = (rt.server_port if rt is not None else None) or ini.get("PublicPort") or settings.server_port or 8211
-            max_p = (rt.max_players if rt is not None else None) or ini.get("ServerPlayerMaxNum") or settings.max_players or 32
-            q_port = (rt.query_port if rt is not None else None) or settings.query_port
+            try:
+                game_port = int((rt.server_port if rt is not None else None) or ini.get("PublicPort") or settings.server_port or 8211)
+            except (TypeError, ValueError):
+                game_port = 8211
+            if not (1 <= game_port <= 65535):
+                game_port = 8211
+            try:
+                max_p = int((rt.max_players if rt is not None else None) or ini.get("ServerPlayerMaxNum") or settings.max_players or 32)
+            except (TypeError, ValueError):
+                max_p = 32
+            if not (1 <= max_p <= 500):
+                max_p = 32
+            try:
+                q_port = int((rt.query_port if rt is not None else None) or settings.query_port or 27015)
+            except (TypeError, ValueError):
+                q_port = 27015
+            if not (1 <= q_port <= 65535):
+                q_port = 27015
 
             args = [
                 str(server_sh),
@@ -527,7 +551,8 @@ class ProcessManager:
             if runtime.get("multithreading", True):
                 args.extend(["-useperfthreads", "-NoAsyncLoadingThread", "-UseMultithreadForDS"])
             pub_ip = str(ini.get("PublicIP", "")).strip()
-            if pub_ip:
+            import re as _re
+            if pub_ip and _re.fullmatch(r"[A-Za-z0-9.:-]{1,64}", pub_ip):
                 args.append(f"-publicip={pub_ip}")
             cmd = args
         else:
@@ -538,9 +563,14 @@ class ProcessManager:
             await self.broadcast_status("RUNNING", instance_id=instance_id)
             return {"success": True, "message": "Modo simulación iniciado (entorno de desarrollo local)."}
 
-        proc_kwargs = {}
+        proc_kwargs: Dict[str, Any] = {}
         if os.name != "nt":
-            proc_kwargs["preexec_fn"] = os.setsid
+            proc_kwargs["start_new_session"] = True
+        if self._skip_update_once:
+            self._skip_update_once = False
+            env = os.environ.copy()
+            env["SKIP_STEAMCMD_UPDATE"] = "1"
+            proc_kwargs["env"] = env
 
         try:
             await self.broadcast_log(f"[Palworld Server] Lanzando ejecutable del servidor con comando: {' '.join(cmd)}")
@@ -573,10 +603,11 @@ class ProcessManager:
         self._intentional_stop = True
         await self.broadcast_status("STOPPING")
 
+        deadline = time.monotonic() + max(0, grace_seconds)
         if grace_seconds > 0:
             await self.broadcast_log("[Palworld Server] [SEGURIDAD] Guardando estado del mundo (SaveWorld) antes de apagar...")
             try:
-                save_ok = await pal_api_client.save_world()
+                save_ok = await asyncio.wait_for(pal_api_client.save_world(), timeout=4.0)
                 if save_ok:
                     await self.broadcast_log("[Palworld Server] Guardado del mundo completado con éxito.")
             except Exception as e:
@@ -584,12 +615,15 @@ class ProcessManager:
 
             # Enviar orden de shutdown vía API / RCON
             try:
-                await pal_api_client.shutdown(wait_seconds=min(grace_seconds, 5), message="El servidor se apagará ahora")
+                await asyncio.wait_for(
+                    pal_api_client.shutdown(wait_seconds=min(grace_seconds, 4), message="El servidor se apagará ahora"),
+                    timeout=4.0,
+                )
             except Exception:
                 pass
 
-            # Esperar brevemente (hasta 4s) a que el servidor atienda el shutdown ordenado de la REST API
-            for _ in range(4):
+            # Esperar brevemente (hasta 3s) a que el servidor atienda el shutdown ordenado
+            for _ in range(3):
                 if not self._is_pal_process_running():
                     break
                 await asyncio.sleep(1)
@@ -615,7 +649,8 @@ class ProcessManager:
                     except (psutil.NoSuchProcess, psutil.AccessDenied):
                         pass
 
-                gone, alive = psutil.wait_procs(procs, timeout=max(1, grace_seconds - 4))
+                rem = max(1.0, deadline - time.monotonic())
+                gone, alive = await asyncio.to_thread(psutil.wait_procs, procs, timeout=rem)
             else:
                 alive = procs
 
@@ -693,6 +728,31 @@ class ProcessManager:
         await asyncio.sleep(2)
         return await self.start_server()
 
+    async def cancel_install(self) -> None:
+        task = self._install_task
+        if task is not None and not task.done():
+            task.cancel()
+        proc = self._install_process
+        if proc is not None and proc.returncode is None:
+            try:
+                if os.name != "nt":
+                    os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                else:
+                    proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=5.0)
+                except asyncio.TimeoutError:
+                    if os.name != "nt":
+                        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                    else:
+                        proc.kill()
+                    await proc.wait()
+            except Exception:
+                pass
+        self._install_process = None
+        self._install_task = None
+        self._installing_instance_id = None
+
     async def _run_steamcmd_install(self, validate: bool = True, instance_id: Optional[str] = None) -> Dict[str, Any]:
         """Ejecuta SteamCMD (+force_install_dir <ruta> +login anonymous +app_update 2394010 [validate] +quit) emitiendo logs en vivo."""
         install_dir = self._get_install_dir(instance_id)
@@ -724,11 +784,14 @@ class ProcessManager:
                 await asyncio.sleep(3)
 
             try:
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT,
-                )
+                sc_kwargs: Dict[str, Any] = {
+                    "stdout": asyncio.subprocess.PIPE,
+                    "stderr": asyncio.subprocess.STDOUT,
+                }
+                if os.name != "nt":
+                    sc_kwargs["start_new_session"] = True
+                proc = await asyncio.create_subprocess_exec(*cmd, **sc_kwargs)
+                self._install_process = proc
 
                 while proc.stdout and not proc.stdout.at_eof():
                     line = await proc.stdout.readline()
@@ -737,6 +800,7 @@ class ProcessManager:
                     await self.broadcast_log(f"[SteamCMD] {line.decode('utf-8', errors='replace').rstrip()}")
 
                 rc = await proc.wait()
+                self._install_process = None
                 if rc == 0:
                     await self.broadcast_log("========================================================================")
                     await self.broadcast_log(" INSTALACIÓN DE PALWORLD DEDICATED SERVER FINALIZADA CORRECTAMENTE ")

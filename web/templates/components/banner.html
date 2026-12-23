@@ -1,7 +1,7 @@
 <!-- Top Server Overview & Metrics Banner -->
 <div class="server-overview-banner" id="server-overview-banner">
   <!-- Mobile Summary & Toggle Header (Only on screens <= 768px) -->
-  <div class="banner-mobile-bar" id="banner-mobile-bar" role="button" tabindex="0" aria-expanded="false" aria-controls="overview-grid" onclick="if(window.App&&App.toggleBannerDetails)App.toggleBannerDetails();else if(window.toggleBannerDetails)toggleBannerDetails();">
+  <div class="banner-mobile-bar" id="banner-mobile-bar" role="button" tabindex="0" aria-expanded="false" aria-controls="overview-grid">
     <div class="banner-mobile-left">
       <span class="status-dot {{ 'offline' if not is_installed or server_status == 'OFFLINE' else server_status|lower }}" id="banner-mob-dot" style="width: 8px; height: 8px; border-radius: 50%; display: inline-block;"></span>
       <span class="banner-mob-title" id="banner-mob-title" style="font-weight: 600; font-size: 0.82rem;" data-i18n="banner_server_details">Detalles del Servidor</span>

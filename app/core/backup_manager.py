@@ -18,20 +18,39 @@ class BackupManager:
     def __init__(self) -> None:
         self.backup_dir: Path = settings.backups_dir
         self.saved_dir: Path = settings.palworld_data_dir / "Pal" / "Saved"
+        self._restore_locks: Dict[str, asyncio.Lock] = {}
+
+    def _get_restore_lock(self, instance_id: str) -> asyncio.Lock:
+        lock = self._restore_locks.get(instance_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._restore_locks[instance_id] = lock
+        return lock
 
     def _resolve_backup_dir(self, instance_id: Optional[str] = None) -> Path:
+        from fastapi import HTTPException
+        from app.core.instance_registry import instance_registry
         iid = resolve_instance_id(instance_id)
+        registered = instance_registry.list_ids()
+        if iid != "main" and resolve_runtime(iid) is None:
+            raise HTTPException(status_code=404, detail=f"Instancia no encontrada: {iid}")
+        if iid == "main" and registered and "main" not in registered:
+            raise HTTPException(status_code=404, detail="Instancia 'main' no encontrada.")
         if iid == "main":
             return settings.backups_dir
         return settings.backups_dir / iid
 
     def _resolve_saved_dir(self, instance_id: Optional[str] = None) -> Optional[Path]:
+        from app.core.instance_registry import instance_registry
         iid = resolve_instance_id(instance_id)
         rt = resolve_runtime(iid)
         if rt is not None:
             if iid == "main":
                 return settings.palworld_data_dir / "Pal" / "Saved"
             return rt.get_paths()["save_dir"]
+        registered = instance_registry.list_ids()
+        if iid != "main" or (registered and "main" not in registered):
+            return None
         return settings.palworld_data_dir / "Pal" / "Saved"
 
     def _resolve_backup(self, filename: str, instance_id: Optional[str] = None) -> Optional[Path]:
@@ -180,20 +199,53 @@ class BackupManager:
             })
         return targets
 
+    _MAX_TAR_FILES = 10000
+    _MAX_TAR_BYTES = 20 * 1024 * 1024 * 1024  # 20 GiB
+
     def _safe_extract_tar(self, archive_path: Path, dest_root: Path) -> None:
         dest_root = dest_root.resolve()
         dest_root.mkdir(parents=True, exist_ok=True)
-        with tarfile.open(archive_path, "r:gz") as tar:
-            for member in tar.getmembers():
+        total_bytes = 0
+        file_count = 0
+        with tarfile.open(archive_path, "r:*") as tar:
+            members = tar.getmembers()
+            if len(members) > self._MAX_TAR_FILES:
+                raise ValueError("El respaldo contiene demasiados archivos.")
+            for member in members:
                 if member.issym() or member.islnk():
                     raise ValueError(f"Enlace simbólico no permitido en el respaldo: {member.name}")
+                if not (member.isfile() or member.isdir()):
+                    raise ValueError(f"Tipo de archivo no permitido en el respaldo: {member.name}")
                 member_target = (dest_root / member.name).resolve()
                 if not self._is_subpath(member_target, dest_root):
                     raise ValueError(f"Ruta no permitida detectada en el archivo de respaldo: {member.name}")
-            if hasattr(tarfile, "data_filter"):
-                tar.extractall(path=dest_root, filter="data")
-            else:
-                tar.extractall(path=dest_root)
+                if member.isfile():
+                    file_count += 1
+                    total_bytes += max(0, int(member.size or 0))
+                    if total_bytes > self._MAX_TAR_BYTES:
+                        raise ValueError("El respaldo excede el tamaño máximo de extracción permitido.")
+            allowed, used, quota = settings.check_disk_quota(total_bytes)
+            if not allowed:
+                raise ValueError(f"Cuota de disco excedida para restaurar ({used}/{quota} bytes).")
+            extracted_bytes = 0
+            for member in members:
+                member_target = (dest_root / member.name).resolve()
+                if member.isdir():
+                    member_target.mkdir(parents=True, exist_ok=True)
+                    continue
+                member_target.parent.mkdir(parents=True, exist_ok=True)
+                src = tar.extractfile(member)
+                if src is None:
+                    continue
+                with src, open(member_target, "wb") as dst:
+                    while True:
+                        chunk = src.read(65536)
+                        if not chunk:
+                            break
+                        extracted_bytes += len(chunk)
+                        if extracted_bytes > self._MAX_TAR_BYTES:
+                            raise ValueError("El respaldo excede el tamaño máximo de extracción permitido.")
+                        dst.write(chunk)
 
     async def create_backup(
         self,
@@ -210,6 +262,10 @@ class BackupManager:
         saved_dir = self._resolve_saved_dir(iid)
         if saved_dir is None:
             return {"success": False, "message": f"Instancia '{iid}' no registrada."}
+
+        allowed, used, quota = settings.check_disk_quota(0)
+        if not allowed:
+            return {"success": False, "message": f"Cuota de disco excedida ({used}/{quota} bytes)."}
 
         bdir = self._resolve_backup_dir(iid)
         if process_manager.get_status(iid) == "RUNNING":
@@ -229,25 +285,38 @@ class BackupManager:
         dest_path = bdir / backup_filename
         data_dir = settings.palworld_data_dir
 
+        def _is_protected(p: Path) -> bool:
+            from app.core.file_manager import PROTECTED_DIR_NAMES, PROTECTED_FILES
+            return any(part.lower() in PROTECTED_DIR_NAMES for part in p.parts) or p.name.lower() in PROTECTED_FILES
+
+        def _tar_filter(tarinfo: tarfile.TarInfo) -> Optional[tarfile.TarInfo]:
+            name_parts = Path(tarinfo.name).parts
+            if any(part.lower() in (".pw_state", ".git", "__pycache__") for part in name_parts):
+                return None
+            if name_parts and name_parts[-1].lower() in (".env", ".secret_key", "pal_panel_config.json"):
+                return None
+            return tarinfo
+
         def _compress() -> None:
             mode = "w:gz" if compression else "w"
             with tarfile.open(dest_path, mode) as tar:
                 if scope == "worlds":
                     sg = saved_dir / "SaveGames"
                     if sg.exists():
-                        tar.add(sg, arcname="Saved/SaveGames")
+                        tar.add(sg, arcname="Saved/SaveGames", filter=_tar_filter)
                 elif scope == "config":
                     cfg = saved_dir / "Config"
                     if cfg.exists():
-                        tar.add(cfg, arcname="Saved/Config")
+                        tar.add(cfg, arcname="Saved/Config", filter=_tar_filter)
                 elif scope == "custom" and targets:
+                    custom_root = saved_dir if iid != "main" else data_dir
                     for t in targets:
-                        target_p = (data_dir / Path(t)).resolve()
-                        if self._is_subpath(target_p, data_dir) and target_p.exists():
-                            tar.add(target_p, arcname=t)
+                        target_p = (custom_root / Path(t)).resolve()
+                        if self._is_subpath(target_p, custom_root) and target_p.exists() and not _is_protected(target_p):
+                            tar.add(target_p, arcname=str(target_p.relative_to(custom_root)).replace("\\", "/"), filter=_tar_filter)
                 else:
                     if saved_dir.exists():
-                        tar.add(saved_dir, arcname="Saved")
+                        tar.add(saved_dir, arcname="Saved", filter=_tar_filter)
 
         try:
             await asyncio.to_thread(_compress)
@@ -280,31 +349,50 @@ class BackupManager:
         from app.core.process_manager import process_manager
 
         iid = resolve_instance_id(instance_id)
-        saved_dir = self._resolve_saved_dir(iid)
-        if saved_dir is None:
-            return {"success": False, "message": f"Instancia '{iid}' no registrada."}
+        lock = self._get_restore_lock(iid)
+        async with lock:
+            saved_dir = self._resolve_saved_dir(iid)
+            if saved_dir is None:
+                return {"success": False, "message": f"Instancia '{iid}' no registrada."}
 
-        archive_path = self._resolve_backup(filename, iid)
-        if not archive_path:
-            return {"success": False, "message": "Archivo de respaldo no encontrado o inválido."}
+            archive_path = self._resolve_backup(filename, iid)
+            if not archive_path:
+                return {"success": False, "message": "Archivo de respaldo no encontrado o inválido."}
 
-        was_running = process_manager.get_status(iid) == "RUNNING"
-        if was_running:
-            await process_manager.stop_server()
-
-        def _extract() -> None:
-            if saved_dir.exists():
-                pre_restore = saved_dir.parent / f"Saved_pre_restore_{int(time.time())}"
-                shutil.move(str(saved_dir), str(pre_restore))
-            self._safe_extract_tar(archive_path, saved_dir.parent)
-
-        try:
-            await asyncio.to_thread(_extract)
+            was_running = process_manager.get_status(iid) in ("RUNNING", "STARTING")
             if was_running:
-                await process_manager.start_server()
-            return {"success": True, "message": f"Respaldo '{filename}' restaurado exitosamente."}
-        except Exception as exc:
-            return {"success": False, "message": f"Error durante la restauración: {exc}"}
+                await process_manager.stop_server()
+                if process_manager.get_status(iid) != "OFFLINE":
+                    return {"success": False, "message": "No se pudo detener el servidor antes de restaurar."}
+
+            def _extract_atomic() -> None:
+                staging_dir = saved_dir.parent / f".restore_staging_{int(time.time())}"
+                pre_restore = saved_dir.parent / f"{saved_dir.name}_pre_restore_{int(time.time())}"
+                try:
+                    self._safe_extract_tar(archive_path, staging_dir)
+                    extracted_root = staging_dir / "Saved" if (staging_dir / "Saved").is_dir() else staging_dir
+                    moved_old = False
+                    if saved_dir.exists():
+                        shutil.move(str(saved_dir), str(pre_restore))
+                        moved_old = True
+                    try:
+                        shutil.move(str(extracted_root), str(saved_dir))
+                    except Exception:
+                        if moved_old and pre_restore.exists() and not saved_dir.exists():
+                            shutil.move(str(pre_restore), str(saved_dir))
+                        raise
+                finally:
+                    if staging_dir.exists():
+                        shutil.rmtree(staging_dir, ignore_errors=True)
+
+            try:
+                await asyncio.to_thread(_extract_atomic)
+                settings.invalidate_disk_usage_cache()
+                if was_running:
+                    await process_manager.start_server(instance_id=iid)
+                return {"success": True, "message": f"Respaldo '{filename}' restaurado exitosamente."}
+            except Exception as exc:
+                return {"success": False, "message": f"Error durante la restauración: {exc}"}
 
     def delete_backup(self, filename: str, instance_id: Optional[str] = None) -> Dict[str, Any]:
         archive_path = self._resolve_backup(filename, instance_id)

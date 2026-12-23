@@ -1972,6 +1972,7 @@ input:checked + .slider:before {
 /* Login page */
 .login-page-body {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;

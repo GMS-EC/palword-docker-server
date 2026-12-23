@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import platform
+import re
 import time
 from contextlib import asynccontextmanager
 from http.cookies import SimpleCookie
@@ -78,6 +79,25 @@ from app.routers import users as users_router
 from app.routers.instances import system_router as instances_system_router
 
 
+def _safe_json_for_html(obj: Any) -> str:
+    return (
+        json.dumps(obj)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
+
+def _extract_request_token(request: Request) -> Optional[str]:
+    tok = request.cookies.get(SESSION_COOKIE_NAME)
+    if tok:
+        return tok
+    auth = request.headers.get("authorization") or ""
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip() or None
+    return None
+
+
 class InstanceContextMiddleware:
     """Middleware ASGI puro para aislar instance_id en HTTP y WebSocket."""
 
@@ -130,7 +150,22 @@ class InstanceContextMiddleware:
         if scope.get("type") not in ("http", "websocket"):
             await self.app(scope, receive, send)
             return
-        iid = sanitize_instance_id(self._extract_raw_instance_id(scope), default=DEFAULT_INSTANCE_ID)
+        raw_iid = self._extract_raw_instance_id(scope)
+        if raw_iid is not None and not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", raw_iid):
+            path = str(scope.get("path") or "/")
+            if scope.get("type") == "websocket":
+                await send({"type": "websocket.close", "code": 1008})
+                return
+            if path.startswith("/api/"):
+                body = json.dumps({"detail": "Identificador de instancia inválido."}).encode("utf-8")
+                await send({
+                    "type": "http.response.start",
+                    "status": 400,
+                    "headers": [(b"content-type", b"application/json; charset=utf-8")],
+                })
+                await send({"type": "http.response.body", "body": body})
+                return
+        iid = sanitize_instance_id(raw_iid, default=DEFAULT_INSTANCE_ID)
         token = set_current_instance_id(iid)
         try:
             await self.app(scope, receive, send)
@@ -232,6 +267,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             "img-src 'self' data: https:; "
             "connect-src 'self' ws: wss:; "
             "frame-ancestors 'none'; "
+            "object-src 'none'; "
+            "form-action 'self'; "
             "base-uri 'self'"
         )
         if is_https_request(request):
@@ -330,6 +367,8 @@ class RbacMiddleware:
             return "mods"
         if path.startswith(("/api/settings", "/api/config", "/api/webhooks", "/api/server/properties")):
             return "settings"
+        if path.startswith("/api/activity/clear") or (path.startswith("/api/activity") and method != "GET"):
+            return "settings"
         if path.startswith(("/api/activity", "/api/diagnostics")):
             return "logs"
         if path.startswith("/api/players"):
@@ -413,9 +452,9 @@ class RbacMiddleware:
 
         req_perm = self._required_permission(method, norm)
         target_iid = iid
-        if norm.startswith("/api/instances/") and req_perm == "power":
+        if norm.startswith("/api/instances/"):
             parts = norm.split("/")
-            if len(parts) >= 5 and parts[3] not in ("start-all", "stop-all"):
+            if len(parts) >= 4 and parts[3] and parts[3] not in ("start-all", "stop-all", "suggested-ports"):
                 target_iid = sanitize_instance_id(parts[3], default=iid)
 
         if req_perm == "system.backup":
@@ -522,6 +561,7 @@ async def lifespan(app: FastAPI):
     task_scheduler.stop_loop()
     metrics_manager.stop()
 
+    await process_manager.cancel_install()
     if process_manager._is_pal_process_running():
         try:
             await process_manager.stop_server(grace_seconds=15)
@@ -726,7 +766,7 @@ async def index_view(request: Request):
         "permissions": (
             [WILDCARD_PERMISSION]
             if (actor and (actor.get("legacy_full_access") or actor.get("user", {}).get("is_owner")))
-            else sorted(rbac_manager.get_effective_permissions(int(actor["user"]["id"]))) if actor else []
+            else sorted(rbac_manager.get_effective_permissions(int(actor["user"]["id"]), instance_id=active_iid or "main")) if actor else []
         ),
     }
 
@@ -740,9 +780,9 @@ async def index_view(request: Request):
             "status": stats_obj["status"],
             "stats": stats_obj,
             "cfg": cfg_obj,
-            "stats_json": json.dumps(stats_obj),
-            "cfg_json": json.dumps(cfg_obj),
-            "pw_ctx_json": json.dumps(ctx_obj),
+            "stats_json": _safe_json_for_html(stats_obj),
+            "cfg_json": _safe_json_for_html(cfg_obj),
+            "pw_ctx_json": _safe_json_for_html(ctx_obj),
             "server_name": stats_obj["server_name"],
             "server_port": stats_obj["server_port"],
             "query_port": stats_obj["query_port"],
@@ -779,6 +819,15 @@ async def login_submit(request: Request, username: str = Form(...), password: st
 
     user = await asyncio.to_thread(_authenticate_credentials, username, password)
     if user:
+        if not user.get("legacy"):
+            mfa = db.get_user_mfa_state(int(user["id"]))
+            if mfa.get("totp_enabled"):
+                return templates.TemplateResponse(
+                    request=request,
+                    name="login.html",
+                    context={"error": "Esta cuenta requiere verificación 2FA. Inicie sesión desde el formulario principal.", "asset_v": START_TIME_TOKEN, "app_version": get_app_version()},
+                    status_code=status.HTTP_403_FORBIDDEN,
+                )
         reset_failed_login(client_ip)
         res = RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
         _finish_login_response(request, res, user)
@@ -797,7 +846,7 @@ async def login_submit(request: Request, username: str = Form(...), password: st
 
 @app.get("/logout")
 async def logout(request: Request):
-    tok = request.cookies.get(SESSION_COOKIE_NAME)
+    tok = _extract_request_token(request)
     if tok:
         revoke_session_token(tok)
     res = RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
@@ -829,12 +878,14 @@ async def api_auth_refresh(request: Request, response: Response):
             role=str(user["role_id"]),
             token_version=int(user.get("token_version", 1)),
         )
-        old_token = request.cookies.get(SESSION_COOKIE_NAME)
+        old_token = _extract_request_token(request)
         payload = actor.get("payload") or {}
         issued_at = float(payload.get("iat") or payload.get("issued_at") or 0)
         if old_token and issued_at > 0 and (time.time() - issued_at) < 12 * 3600:
             token = old_token
         else:
+            if old_token and old_token != token:
+                revoke_session_token(old_token)
             db.record_user_session(
                 int(user["id"]),
                 token,
@@ -855,7 +906,7 @@ async def api_auth_refresh(request: Request, response: Response):
 
 @app.post("/api/auth/logout")
 async def api_auth_logout(request: Request, response: Response):
-    tok = request.cookies.get(SESSION_COOKIE_NAME)
+    tok = _extract_request_token(request)
     if tok:
         revoke_session_token(tok)
     response.delete_cookie(SESSION_COOKIE_NAME)
@@ -883,13 +934,11 @@ async def api_auth_login(req: LoginRequest, request: Request, response: Response
             else:
                 reason = "password_mismatch"
         logging.getLogger("palworldmanager.auth").warning(
-            "[Auth] Login fallido vía API: user=%r reason=%s ip=%s input_pass_len=%d",
+            "[Auth] Login fallido vía API: user=%r ip=%s",
             uname_log,
-            reason,
             client_ip,
-            len(req.password or ""),
         )
-        activity_manager.log("Seguridad", f"Intento fallido de login vía API ({uname_log}: {reason}) desde {client_ip}")
+        activity_manager.log("Seguridad", f"Intento fallido de login vía API desde {client_ip}")
         return JSONResponse(status_code=401, content={"status": "error", "message": "Credenciales incorrectas."})
 
     if not user.get("legacy"):
@@ -905,14 +954,21 @@ async def api_auth_login(req: LoginRequest, request: Request, response: Response
 
 # --- WebSockets ---
 async def _handle_websocket_connection(websocket: WebSocket):
+    iid = get_current_instance_id()
+    rt = instance_registry.resolve_runtime(iid)
+    if instance_registry.list_ids() and rt is None:
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
-    process_manager.connected_websockets.add(websocket)
+    ws_set = rt.connected_websockets if rt is not None else process_manager.connected_websockets
+    log_buf = rt.log_buffer if rt is not None else process_manager.log_buffer
+    ws_set.add(websocket)
     try:
         await websocket.send_text(json.dumps({
             "type": "init",
-            "status": process_manager.get_status(),
-            "is_installed": process_manager.is_installed(),
-            "history": list(process_manager.log_buffer),
+            "status": process_manager.get_status(iid),
+            "is_installed": process_manager.is_installed(iid),
+            "history": list(log_buf),
         }))
         while True:
             raw_data = await websocket.receive_text()
@@ -936,7 +992,7 @@ async def _handle_websocket_connection(websocket: WebSocket):
     except Exception:
         pass
     finally:
-        process_manager.connected_websockets.discard(websocket)
+        ws_set.discard(websocket)
 
 
 @app.websocket("/ws/console")
@@ -1107,15 +1163,19 @@ async def api_players_kick_all(payload: Optional[Dict[str, Any]] = None):
 @app.get("/api/webhooks/config", dependencies=[Depends(require_auth)])
 @app.get("/api/webhooks/settings", dependencies=[Depends(require_auth)])
 async def api_webhooks_get_config():
-    return webhook_manager.load_config()
+    webhook_manager.load_config()
+    return webhook_manager.get_public_config()
 
 
 @app.post("/api/webhooks/config", dependencies=[Depends(require_auth)])
 @app.post("/api/webhooks/settings", dependencies=[Depends(require_auth)])
 async def api_webhooks_save_config(payload: Dict[str, Any]):
-    saved = webhook_manager.save_config(payload)
+    try:
+        webhook_manager.save_config(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     activity_manager.log("Webhooks", "Configuración de webhooks actualizada")
-    return {"status": "saved", "success": True, "config": saved}
+    return {"status": "saved", "success": True, "config": webhook_manager.get_public_config()}
 
 
 @app.post("/api/webhooks/test/{channel}", dependencies=[Depends(require_auth)])
@@ -1142,10 +1202,14 @@ async def api_diagnostics_latest():
 async def api_diagnostics_system():
     vm = psutil.virtual_memory()
     curr_metrics = await metrics_manager.get_current_metrics_async()
+    iid = get_current_instance_id()
+    rt = instance_registry.resolve_runtime(iid)
+    log_buf = rt.log_buffer if rt is not None else process_manager.log_buffer
+    recent_logs = [diagnostic_manager._redact_sensitive(str(line)) for line in list(log_buf)[-20:]]
     return {
-        "status": process_manager.get_status(),
-        "is_installed": process_manager.is_installed(),
-        "server_pid": process_manager.get_server_pid(),
+        "status": process_manager.get_status(iid),
+        "is_installed": process_manager.is_installed(iid),
+        "server_pid": process_manager.get_server_pid(iid),
         "os": platform.system(),
         "os_release": platform.release(),
         "python_version": platform.python_version(),
@@ -1165,5 +1229,5 @@ async def api_diagnostics_system():
             "rest_api_tcp": settings.rest_api_port,
             "rcon_tcp": settings.rcon_port,
         },
-        "recent_logs": list(process_manager.log_buffer)[-20:],
+        "recent_logs": recent_logs,
     }

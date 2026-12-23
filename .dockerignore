@@ -1,8 +1,6 @@
 .git
 .gitignore
 .dockerignore
-ark-server-docker
-palworld-server-docker-main
 data/
 backups/
 steamcmd/

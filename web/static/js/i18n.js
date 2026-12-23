@@ -65,7 +65,8 @@ const I18n = {
       stat_ram: 'RAM',
       stat_mem_sub: 'De la memoria asignada',
       stat_disk: 'Disco',
-      stat_disk_sub: 'Almacenamiento (/server_data)',
+      stat_disk_sub: 'Almacenamiento del servidor',
+      t_app_forbidden: 'Permiso insuficiente para esta acción.',
       stat_control: 'Control',
       console_auto_scroll: 'Desplazamiento automático',
       console_quick_cmds: 'Comandos Rápidos',
@@ -357,7 +358,8 @@ const I18n = {
       stat_ram: 'RAM',
       stat_mem_sub: 'Of allocated memory',
       stat_disk: 'Storage',
-      stat_disk_sub: 'Storage volume (/server_data)',
+      stat_disk_sub: 'Server storage',
+      t_app_forbidden: 'Insufficient permission for this action.',
       stat_control: 'Control',
       console_auto_scroll: 'Auto-scroll',
       console_quick_cmds: 'Quick Commands',
@@ -682,11 +684,18 @@ const I18n = {
       }
     });
 
+    // Update Aria Labels with data-i18n-aria-label
+    document.querySelectorAll('[data-i18n-aria-label]').forEach(el => {
+      const key = el.getAttribute('data-i18n-aria-label');
+      if (dict[key]) {
+        el.setAttribute('aria-label', dict[key]);
+      }
+    });
+
     // Common Static Elements by ID if present
     this.translateKnownElements(dict);
 
     if (triggerEvent) {
-      window.dispatchEvent(new CustomEvent('pw:language_changed', { detail: { lang } }));
       window.dispatchEvent(new CustomEvent('pw:language_changed', { detail: { lang } }));
     }
   },
@@ -699,8 +708,7 @@ const I18n = {
       'backups': dict.nav_backups,
       'webhooks': dict.nav_webhooks,
       'files': dict.nav_files,
-      'settings': dict.nav_settings,
-      'installer': dict.nav_installer
+      'settings': dict.nav_settings
     };
     document.querySelectorAll('.nav-btn[data-tab]').forEach(btn => {
       const tab = btn.getAttribute('data-tab');
