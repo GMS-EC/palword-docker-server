@@ -1,4 +1,4 @@
-// Dockraft Activity & Console Audit Logs Script
+// Palworld Activity & Console Audit Logs Script
 const Logs = {
   logs: [],
   currentCategory: 'all',
@@ -379,7 +379,7 @@ const Logs = {
   exportLogs(format = 'csv') {
     const link = document.createElement('a');
     link.href = `/api/activity/export?format=${format}`;
-    link.download = `dockraft_audit_logs_${Date.now()}.${format}`;
+    link.download = `palworld_audit_logs_${Date.now()}.${format}`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

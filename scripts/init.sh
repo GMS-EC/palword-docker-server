@@ -12,10 +12,12 @@ if [ -n "${PUID}" ] && [ -n "${PGID}" ]; then
     groupmod -o -g "${PGID}" steam 2>/dev/null || true
 fi
 
-# Crear directorios necesarios
-mkdir -p /home/steam/steamcmd/palworld /home/steam/palworld-backups /app/data
-chmod -R 777 /home/steam/steamcmd/palworld /home/steam/palworld-backups /app/data 2>/dev/null || true
-chown -R steam:steam /home/steam /home/steam/palworld-backups /app /app/data 2>/dev/null || true
+# Crear directorios necesarios (consolidados en el host bajo ./data/)
+PAL_DIR="${PALWORLD_DATA_DIR:-/home/steam/steamcmd/palworld}"
+BKP_DIR="${BACKUP_DIR:-/home/steam/palworld-backups}"
+mkdir -p "$PAL_DIR" "$BKP_DIR" /app/data/.pw_state
+chown -R steam:steam "$PAL_DIR" "$BKP_DIR" /app/data 2>/dev/null || true
+chmod -R u+rwX,g+rwX "$PAL_DIR" "$BKP_DIR" /app/data 2>/dev/null || true
 
 # Configurar Timezone del sistema desde la variable TZ
 if [ -n "${TZ}" ] && [ -f "/usr/share/zoneinfo/${TZ}" ]; then

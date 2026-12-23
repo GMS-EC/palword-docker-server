@@ -1,0 +1,400 @@
+"""Router de instancias Palworld y monitor/respaldo de sistema (sin clústeres ni tributos)."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+import psutil
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
+
+from app.config import settings
+from app.core.activity_manager import activity_manager
+from app.core.database import db
+from app.core.instance_context import reset_current_instance_id, set_current_instance_id
+from app.core.instance_registry import generate_save_dir_slug, instance_registry, validate_alt_save_dir
+from app.core.metrics_manager import metrics_manager
+from app.core.player_manager import player_manager
+from app.core.process_manager import process_manager
+from app.core.rbac_manager import WILDCARD_PERMISSION, rbac_manager
+from app.core.security import require_auth
+
+router = APIRouter(
+    prefix="/api/instances",
+    tags=["instances"],
+    dependencies=[Depends(require_auth)],
+)
+
+system_router = APIRouter(
+    prefix="/api/system",
+    tags=["system"],
+    dependencies=[Depends(require_auth)],
+)
+
+_SAFE_INSTANCE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+
+
+class InstanceCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+    id: Optional[str] = Field(default=None, max_length=64)
+    map: str = Field(default="Palpagos", max_length=64)
+    server_port: Optional[int] = Field(default=None, ge=1, le=65535)
+    query_port: Optional[int] = Field(default=None, ge=1, le=65535)
+    rcon_port: Optional[int] = Field(default=None, ge=1, le=65535)
+    rest_api_port: Optional[int] = Field(default=None, ge=1, le=65535)
+    max_players: int = Field(default=32, ge=1, le=500)
+    alt_save_dir: Optional[str] = Field(default=None, max_length=64)
+    save_dir: Optional[str] = Field(default=None, max_length=64)
+    public_address: Optional[str] = Field(default="", max_length=255)
+    public_query_address: Optional[str] = Field(default="", max_length=255)
+
+
+class InstanceUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=64)
+    server_port: Optional[int] = Field(default=None, ge=1, le=65535)
+    query_port: Optional[int] = Field(default=None, ge=1, le=65535)
+    rcon_port: Optional[int] = Field(default=None, ge=1, le=65535)
+    rest_api_port: Optional[int] = Field(default=None, ge=1, le=65535)
+    max_players: Optional[int] = Field(default=None, ge=1, le=500)
+    public_address: Optional[str] = Field(default=None, max_length=255)
+    public_query_address: Optional[str] = Field(default=None, max_length=255)
+    enabled: Optional[bool] = None
+
+
+def _sanitize_public_address(raw: Optional[str]) -> str:
+    val = str(raw or "").strip()
+    if any(ch in val for ch in ("\r", "\n", "\x00", " ")):
+        raise HTTPException(
+            status_code=400,
+            detail="Dirección pública (Playit.gg / Dominio) inválida: no se permiten espacios ni saltos de línea.",
+        )
+    return val
+
+
+def _suggest_next_ports(reserved: Optional[set[int]] = None) -> Dict[str, int]:
+    """Sugiere puertos por defecto (8211/27015/25575/8212) si no hay instancias, o los siguientes libres sin colisiones."""
+    runtimes = instance_registry.list_runtimes()
+    used = set(reserved or ())
+    for it in runtimes:
+        for k in ("server_port", "query_port", "rcon_port", "rest_api_port"):
+            if it.get(k):
+                used.add(int(it[k]))
+
+    if not used:
+        return {
+            "server_port": 8211,
+            "query_port": 27015,
+            "rcon_port": 25575,
+            "rest_api_port": 8212,
+        }
+
+    def _next_free(start: int, step: int) -> int:
+        p = start
+        while p in used and p < 65530:
+            p += step
+        used.add(p)
+        return p
+
+    return {
+        "server_port": _next_free(8211, 2),
+        "query_port": _next_free(27015, 1),
+        "rcon_port": _next_free(25575, 1),
+        "rest_api_port": _next_free(8212, 2),
+    }
+
+
+def _slug_id(name: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", name.strip().lower()).strip("_-")
+    return (slug[:48] or "palworld_inst")
+
+
+@router.get("")
+async def api_list_instances(request: Request):
+    actor = rbac_manager.resolve_request_actor(request)
+    accessible = None
+    if actor and not actor.get("legacy_full_access") and not actor.get("user", {}).get("is_owner"):
+        accessible = set(rbac_manager.get_accessible_instances(int(actor["user"]["id"])))
+
+    items = instance_registry.list_runtimes()
+    if accessible is not None and WILDCARD_PERMISSION not in accessible:
+        items = [it for it in items if it.get("id") in accessible]
+    for it in items:
+        st = process_manager.get_status(it["id"])
+        it["status"] = st
+        if st == "RUNNING":
+            metrics = metrics_manager.get_current_metrics()
+            it["players_online"] = len(player_manager._current_online)
+            it["ram_gb"] = round((metrics.get("memory_mb", 0) or 0) / 1024.0, 2)
+        else:
+            it["players_online"] = 0
+            it["ram_gb"] = 0.0
+    return {"instances": items, "count": len(items), "suggested_ports": _suggest_next_ports()}
+
+
+@router.post("/start-all")
+async def api_start_all_instances():
+    items = instance_registry.list_runtimes()
+    results = []
+    for it in items:
+        iid = it["id"]
+        if process_manager.get_status(iid) in ("RUNNING", "STARTING"):
+            results.append({"id": iid, "status": "already_running"})
+            continue
+        tok = set_current_instance_id(iid)
+        try:
+            res = await process_manager.start_server()
+            results.append({"id": iid, "result": res})
+        finally:
+            reset_current_instance_id(tok)
+    activity_manager.log("Instancias", f"Inicio masivo solicitado ({len(items)} instancias).")
+    return {"success": True, "results": results}
+
+
+@router.post("/stop-all")
+async def api_stop_all_instances():
+    items = instance_registry.list_runtimes()
+    results = []
+    for it in items:
+        iid = it["id"]
+        if process_manager.get_status(iid) == "OFFLINE":
+            results.append({"id": iid, "status": "already_offline"})
+            continue
+        tok = set_current_instance_id(iid)
+        try:
+            res = await process_manager.stop_server()
+            results.append({"id": iid, "result": res})
+        finally:
+            reset_current_instance_id(tok)
+    activity_manager.log("Instancias", f"Detención masiva solicitada ({len(items)} instancias).")
+    return {"success": True, "results": results}
+
+
+@router.post("/{instance_id}/start")
+async def api_start_instance(instance_id: str):
+    if not instance_registry.has(instance_id):
+        raise HTTPException(status_code=404, detail="Instancia no encontrada.")
+    tok = set_current_instance_id(instance_id)
+    try:
+        res = await process_manager.start_server()
+    finally:
+        reset_current_instance_id(tok)
+    activity_manager.log("Instancias", f"Iniciando instancia '{instance_id}'.")
+    return res
+
+
+@router.post("/{instance_id}/stop")
+async def api_stop_instance(instance_id: str):
+    if not instance_registry.has(instance_id):
+        raise HTTPException(status_code=404, detail="Instancia no encontrada.")
+    tok = set_current_instance_id(instance_id)
+    try:
+        res = await process_manager.stop_server()
+    finally:
+        reset_current_instance_id(tok)
+    activity_manager.log("Instancias", f"Deteniendo instancia '{instance_id}'.")
+    return res
+
+
+@router.post("/{instance_id}/restart")
+async def api_restart_instance(instance_id: str):
+    if not instance_registry.has(instance_id):
+        raise HTTPException(status_code=404, detail="Instancia no encontrada.")
+    tok = set_current_instance_id(instance_id)
+    try:
+        res = await process_manager.restart_server()
+    finally:
+        reset_current_instance_id(tok)
+    activity_manager.log("Instancias", f"Reiniciando instancia '{instance_id}'.")
+    return res
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def api_create_instance(req: InstanceCreateRequest):
+    iid = (req.id or _slug_id(req.name)).strip()
+    if not _SAFE_INSTANCE_ID_RE.fullmatch(iid):
+        raise HTTPException(status_code=400, detail="ID de instancia inválido.")
+    if instance_registry.has(iid):
+        raise HTTPException(status_code=409, detail=f"Ya existe una instancia con ID '{iid}'.")
+
+    # Autoasignación de puertos internos libres evitando colisiones
+    explicit_ports = {
+        int(p)
+        for p in (req.server_port, req.query_port, req.rcon_port, req.rest_api_port)
+        if p is not None
+    }
+    suggested = _suggest_next_ports(reserved=explicit_ports)
+    server_port = req.server_port if req.server_port is not None else suggested["server_port"]
+    query_port = req.query_port if req.query_port is not None else suggested["query_port"]
+    rcon_port = req.rcon_port if req.rcon_port is not None else suggested["rcon_port"]
+    rest_api_port = req.rest_api_port if req.rest_api_port is not None else suggested["rest_api_port"]
+
+    # Carpeta de guardado automática (slug seguro para Linux) si no se especifica
+    raw_save_dir = (req.alt_save_dir or req.save_dir or "").strip()
+    if raw_save_dir:
+        try:
+            alt_save = validate_alt_save_dir(raw_save_dir)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    else:
+        existing_dirs = {str(it.get("alt_save_dir") or "") for it in instance_registry.list_runtimes()}
+        alt_save = generate_save_dir_slug(req.name, existing_dirs=existing_dirs)
+
+    public_addr = _sanitize_public_address(req.public_address)
+    public_query_addr = _sanitize_public_address(req.public_query_address)
+    rt = instance_registry.register(
+        iid,
+        {
+            "name": req.name.strip(),
+            "map": req.map.strip(),
+            "alt_save_dir": alt_save,
+            "server_port": server_port,
+            "query_port": query_port,
+            "rcon_port": rcon_port,
+            "rest_api_port": rest_api_port,
+            "max_players": req.max_players,
+            "public_address": public_addr,
+            "public_query_address": public_query_addr,
+            "enabled": True,
+        },
+    )
+    await asyncio.to_thread(
+        db.upsert_instance,
+        iid,
+        req.name.strip(),
+        req.map.strip(),
+        alt_save,
+        server_port,
+        query_port,
+        rcon_port,
+        req.max_players,
+        True,
+        {
+            "rest_api_port": rest_api_port,
+            "public_address": public_addr,
+            "public_query_address": public_query_addr,
+        },
+    )
+    activity_manager.log("Instancias", f"Instancia creada: {req.name} ({iid})")
+    return {"success": True, "instance": rt.to_snapshot()}
+
+
+@router.put("/{instance_id}")
+async def api_update_instance(instance_id: str, req: InstanceUpdateRequest):
+    rt = instance_registry.resolve_runtime(instance_id)
+    if rt is None:
+        raise HTTPException(status_code=404, detail="Instancia no encontrada.")
+    updates = req.model_dump(exclude_unset=True)
+    if "public_address" in updates:
+        updates["public_address"] = _sanitize_public_address(updates["public_address"])
+    if "public_query_address" in updates:
+        updates["public_query_address"] = _sanitize_public_address(updates["public_query_address"])
+    rt.update_config(updates)
+    await asyncio.to_thread(
+        db.upsert_instance,
+        rt.instance_id,
+        rt.name,
+        rt.map_name,
+        rt.alt_save_dir,
+        rt.server_port,
+        rt.query_port,
+        rt.rcon_port,
+        rt.max_players,
+        rt.enabled,
+        {
+            "rest_api_port": rt.rest_api_port,
+            "public_address": rt.public_address,
+            "public_query_address": rt.public_query_address,
+        },
+    )
+    activity_manager.log("Instancias", f"Instancia actualizada: {rt.instance_id}")
+    return {"success": True, "instance": rt.to_snapshot()}
+
+
+@router.delete("/{instance_id}")
+async def api_delete_instance(instance_id: str):
+    if not instance_registry.has(instance_id):
+        raise HTTPException(status_code=404, detail="Instancia no encontrada.")
+    if process_manager.get_status(instance_id) in ("RUNNING", "STARTING"):
+        tok = set_current_instance_id(instance_id)
+        try:
+            await process_manager.stop_server(grace_seconds=10)
+        except Exception:
+            pass
+        finally:
+            reset_current_instance_id(tok)
+    instance_registry.unregister(instance_id)
+    await asyncio.to_thread(db.delete_instance, instance_id)
+    activity_manager.log("Instancias", f"Instancia eliminada: {instance_id}")
+    return {"success": True, "deleted": instance_id}
+
+
+@system_router.get("/monitor")
+async def api_system_monitor():
+    metrics = await metrics_manager.get_current_metrics_async()
+    net = await asyncio.to_thread(metrics_manager.get_network_stats)
+    players_online = len(player_manager._current_online)
+    instances = instance_registry.list_runtimes()
+    online_instances = 0
+    for it in instances:
+        st = process_manager.get_status(it["id"])
+        it["status"] = st
+        if st == "RUNNING":
+            online_instances += 1
+            it["players_online"] = players_online
+            it["ram_gb"] = round(float(metrics.get("pal_ram_gb") or ((metrics.get("memory_mb", 0) or 0) / 1024.0)), 2)
+        else:
+            it["players_online"] = 0
+            it["ram_gb"] = 0.0
+    return {
+        "metrics": metrics,
+        "current": metrics,
+        "network": net,
+        "players_online": players_online,
+        "players_online_total": players_online,
+        "online_instances": online_instances,
+        "total_instances": len(instances),
+        "instances": instances,
+        "history": metrics_manager.get_chart_data(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@system_router.get("/db/backup")
+async def api_system_db_backup():
+    if not (db._initialized or db.db_path.exists()):
+        raise HTTPException(status_code=404, detail="Base de datos no inicializada.")
+    fd, tmp_name = tempfile.mkstemp(prefix="pw_db_backup_", suffix=".db")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        await asyncio.to_thread(db.create_backup_file, tmp_path)
+    except Exception as exc:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise HTTPException(status_code=500, detail=f"Error generando respaldo de BD: {exc}")
+
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    filename = f"palworldmanager_{ts}.db"
+
+    def _cleanup() -> None:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    return FileResponse(
+        path=str(tmp_path),
+        filename=filename,
+        media_type="application/octet-stream",
+        background=BackgroundTask(_cleanup),
+    )

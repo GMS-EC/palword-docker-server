@@ -37,7 +37,7 @@ const Settings = {
     if (this.eventsSetup) return;
     this.eventsSetup = true;
 
-    window.addEventListener('dockraft:language_changed', () => {
+    window.addEventListener('pw:language_changed', () => {
       if (typeof App === 'undefined' || App.activeTab === 'settings') {
         this.updateHeaderProfile();
       }
@@ -103,10 +103,20 @@ const Settings = {
         this.properties = data.ini_settings || {};
         this.runtimeConfig = data.runtime_config || {};
         this.populateVisualForm(this.properties);
+        this.syncPlayitInfo(data);
         this.setDirty(false);
       }
     } catch (e) {
       console.warn("Could not load settings:", e);
+    }
+  },
+
+  syncPlayitInfo(data) {
+    const addrEl = document.getElementById('settings-playit-addr');
+    const pub = (data && data.public_address || '').trim();
+    const port = (data && data.server_port) || 8211;
+    if (addrEl) {
+      addrEl.textContent = pub || (port + ' UDP (Local / Predeterminado)');
     }
   },
 

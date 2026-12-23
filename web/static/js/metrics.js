@@ -1,4 +1,4 @@
-// Dockraft Ultra-Lightweight Canvas Metrics Controller
+// Palworld Ultra-Lightweight Canvas Metrics Controller
 const Metrics = {
   history: [],
   summary: null,
@@ -29,7 +29,7 @@ const Metrics = {
     }
 
     // Refresh dynamic KPI/toggle strings when the panel language changes (no toasts)
-    window.addEventListener('dockraft:language_changed', () => this.refreshLanguage());
+    window.addEventListener('pw:language_changed', () => this.refreshLanguage());
 
     // Hydrate initial metrics values from window.__INITIAL_STATS__ if present
     if (typeof window !== 'undefined' && window.__INITIAL_STATS__) {

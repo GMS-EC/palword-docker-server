@@ -8,22 +8,27 @@ services:
     restart: unless-stopped
     container_name: palworld-server
     stop_grace_period: 30s
-    # Límite de memoria RAM recomendado para servidores dedicados de Palworld (8g a 16g).
+    # Límite de memoria RAM recomendado para Palworld (8g a 16g).
     mem_limit: 8g
     ports:
-      - "8080:8080"      # Panel Web Palworld Server Manager (HTTP)
-      - "8211:8211/udp"  # Puerto de Juego Principal Palworld (UDP)
+      - "8080:8080"       # Panel Web Palworld Server Manager (HTTP)
+      - "8211:8211/udp"   # Puerto de Juego Principal Palworld (UDP)
       - "27015:27015/udp" # Puerto de Consulta Steam Query (UDP)
       - "25575:25575/tcp" # Puerto RCON Consola Remota (TCP)
-      - "8212:8212/tcp"  # Puerto REST API Oficial de Palworld (TCP)
+      - "8212:8212/tcp"   # Puerto REST API Oficial de Palworld (TCP)
     environment:
-      # --- Zona Horaria del Contenedor ---
-      - TZ=America/Guayaquil
-
-      # --- Acceso Inicial al Panel Web ---
-      - PANEL_USER=admin
-      - PANEL_PASSWORD=adminpassword
+      - PANEL_USER=${PANEL_USER:-admin}
+      - PANEL_PASSWORD=${PANEL_PASSWORD:-adminpassword}
+      - SECRET_KEY=${SECRET_KEY:-}
+      - CPU_LIMIT=${CPU_LIMIT:-}
+      - MEM_LIMIT=${MEM_LIMIT:-}
+      - DISK_QUOTA_GB=${DISK_QUOTA_GB:-}
+      - TZ=${TZ:-America/Guayaquil}
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
     volumes:
-      - ./steamcmd/palworld:/home/steam/steamcmd/palworld
-      - ./palworld-backups:/home/steam/palworld-backups
+      # Todo consolidado bajo ./data/ en el host (estado SQLite, binarios/mundos y respaldos)
       - ./data:/app/data
+      - ./data/server:/home/steam/steamcmd/palworld
+      # Opcional: define BACKUPS_PATH en .env para mover los respaldos a otro disco/ruta
+      - ${BACKUPS_PATH:-./data/backups}:/home/steam/palworld-backups

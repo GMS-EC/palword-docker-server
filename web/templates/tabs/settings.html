@@ -7,11 +7,10 @@
     </div>
     <h3 style="margin-bottom: 8px;">No se ha detectado el servidor de Palworld instalado</h3>
     <p style="color: var(--text-muted); max-width: 540px; margin: 0 auto 20px auto; font-size: 0.9rem;">
-      Para personalizar las opciones de juego, multiplicadores y combate, primero debes instalar los archivos del servidor desde la pestaña "Versiones & Software".
+      Para personalizar las opciones de juego, multiplicadores y combate, un administrador debe instalar los archivos del servidor con SteamCMD desde el Hub de Servidores.
     </p>
-    <button class="btn btn-primary" onclick="App.switchTab('installer')" style="display: inline-flex; align-items: center; gap: 6px;">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-      <span>Ir a Versiones & Software</span>
+    <button class="btn btn-outline" onclick="if (window.PwHub) { window.PwHub.enterHubView(); }" style="display: inline-flex; align-items: center; gap: 6px;">
+      <span>Volver al Hub de Servidores</span>
     </button>
   </div>
 
@@ -197,6 +196,24 @@
           </div>
           <!-- Hidden raw input for compatibility with Settings.collectVisualForm() -->
           <input type="hidden" class="prop-input" id="prop-CrossplayPlatforms" data-key="CrossplayPlatforms" value="(Steam,Xbox,PS5)">
+        </div>
+
+        <!-- Acceso Público / Playit.gg sincronizado con la instancia -->
+        <div class="form-group setting-prop-item" data-key="PlayitPublicAddress" style="background: rgba(60, 163, 116, 0.06); border: 1px solid rgba(60, 163, 116, 0.25); border-radius: 8px; padding: 14px 16px; margin-bottom: 16px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <div style="min-width: 0;">
+              <div style="font-weight: 600; color: var(--accent-primary, #3ca374); font-size: 0.92rem; display: flex; align-items: center; gap: 6px;">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                <span>Acceso Público / Túnel Playit.gg</span>
+              </div>
+              <div style="font-size: 0.78rem; color: var(--text-dim); margin-top: 3px;">
+                Dirección de conexión (UDP): <code id="settings-playit-addr" style="color: var(--text-main); font-family: var(--font-mono);">8211 UDP (Local / Predeterminado)</code>
+              </div>
+            </div>
+            <button type="button" class="btn btn-outline" id="btn-settings-edit-playit" data-rbac-perm="instances" onclick="if (window.PwHub && window.PwHub.openEditActiveModal) { window.PwHub.openEditActiveModal(); }" style="font-size: 0.78rem; padding: 5px 12px;">
+              Editar Túnel / Puertos
+            </button>
+          </div>
         </div>
 
         <div class="grid-2">

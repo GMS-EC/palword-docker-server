@@ -4,7 +4,7 @@
   window.fetch = async function(...args) {
     const res = await originalFetch.apply(this, args);
     const url = (typeof args[0] === 'string') ? args[0] : (args[0] && args[0].url ? args[0].url : '');
-    if (res && res.status === 401 && !url.includes('/api/auth/login')) {
+    if (res && res.status === 401 && !url.includes('/api/auth/login') && !url.includes('/api/auth/logout')) {
       if (typeof App !== 'undefined' && App.handleSessionExpired) {
         App.handleSessionExpired();
       } else {
@@ -15,19 +15,22 @@
   };
 })();
 
-// Dockraft Core App Script
+// Palworld Core App Script
 const App = {
-  activeTab: 'console',
+  activeTab: 'instances',
   authRequired: false,
   authenticated: true,
-  sessionTimeoutMinutes: 60,
+  sessionTimeoutMinutes: 7 * 24 * 60,
   lastActivityTime: Date.now(),
   sessionTimer: null,
   refreshTimer: null,
   hasRecentActivity: false,
+  _handlingExpiry: false,
 
   init() {
     this.setupTabs();
+    this.hydrateUserIndicator();
+    this.applyInitialRoute();
     this.checkAuth();
     
     // Global keyboard shortcuts
@@ -49,11 +52,12 @@ const App = {
 
     // Register Service Worker for PWA if supported
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('/static/sw.js').then((reg) => {
+      const swVer = (window.__PW_CTX__ && window.__PW_CTX__.app_version) ? window.__PW_CTX__.app_version : '2.0.0';
+      navigator.serviceWorker.register(`/static/sw.js?v=${encodeURIComponent(swVer)}`).then((reg) => {
         reg.update().catch(() => {});
-        console.log('[Dockraft PWA] Service Worker registrado con éxito:', reg.scope);
+        console.log('[Palworld PWA] Service Worker registrado con éxito:', reg.scope);
       }).catch((err) => {
-        console.debug('[Dockraft PWA] Service Worker registration skipped:', err);
+        console.debug('[Palworld PWA] Service Worker registration skipped:', err);
       });
     }
   },
@@ -87,7 +91,7 @@ const App = {
     }
 
     try {
-      const saved = localStorage.getItem('dockraft_banner_expanded');
+      const saved = localStorage.getItem('palworld_banner_expanded');
       if (saved === '1') {
         banner.classList.add('expanded');
         if (bar) bar.setAttribute('aria-expanded', 'true');
@@ -112,21 +116,53 @@ const App = {
         : (typeof I18n !== 'undefined' ? I18n.t('banner_expand', 'Expandir') : 'Expandir');
     }
     try {
-      localStorage.setItem('dockraft_banner_expanded', isExpanded ? '1' : '0');
+      localStorage.setItem('palworld_banner_expanded', isExpanded ? '1' : '0');
     } catch(e) {}
   },
 
+  hydrateUserIndicator() {
+    const userEl = document.getElementById('header-current-user');
+    const ctx = window.__PW_CTX__;
+    if (userEl && ctx && ctx.user) {
+      const display = ctx.user.display_name || ctx.user.username || '-';
+      userEl.textContent = display;
+    }
+  },
+
+  applyInitialRoute() {
+    const rawHash = (window.location.hash || '').replace(/^#/, '').trim().toLowerCase();
+    const serverTabs = ['console', 'metrics', 'players', 'tasks', 'backups', 'logs', 'webhooks', 'files', 'settings'];
+    const hubTabs = ['instances', 'monitor', 'notifications', 'users'];
+
+    if (rawHash && serverTabs.includes(rawHash)) {
+      if (window.PwShell && typeof window.PwShell.setViewMode === 'function') {
+        window.PwShell.setViewMode('server', rawHash);
+      } else {
+        this.switchTab(rawHash);
+      }
+      return;
+    }
+
+    const targetHubTab = (rawHash && hubTabs.includes(rawHash)) ? rawHash : 'instances';
+    if (window.PwShell && typeof window.PwShell.setViewMode === 'function') {
+      window.PwShell.setViewMode('hub', targetHubTab);
+    } else {
+      this.switchTab(targetHubTab);
+    }
+  },
+
   setupTabs() {
-    const tabs = document.querySelectorAll('.nav-btn');
+    const tabs = document.querySelectorAll('.nav-btn[data-tab]');
     tabs.forEach(tab => {
       tab.addEventListener('click', () => {
         const target = tab.getAttribute('data-tab');
-        this.switchTab(target);
+        if (target) this.switchTab(target);
       });
     });
   },
 
   switchTab(tabId) {
+    if (!tabId) return;
     this.activeTab = tabId;
     document.querySelectorAll('.nav-btn').forEach(btn => {
       btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
@@ -167,7 +203,7 @@ const App = {
     if (tabId === 'files') {
       const targetPath = (typeof Files !== 'undefined' && Files.currentPath !== undefined)
         ? Files.currentPath
-        : (sessionStorage.getItem('dockraft_files_current_path') || '');
+        : (sessionStorage.getItem('palworld_files_current_path') || '');
       if (typeof Files !== 'undefined' && Files.loadDirectory) {
         Files.loadDirectory(targetPath);
       }
@@ -175,21 +211,47 @@ const App = {
       if (typeof Files !== 'undefined' && Files.hideContextMenu) Files.hideContextMenu();
     }
     
-    if (tabId === 'installer') {
-      Installer.loadInstaller();
+    if (tabId === 'instances') {
+      if (window.PwHub && typeof window.PwHub.loadHubCards === 'function') {
+        window.PwHub.loadHubCards(true);
+      }
+    } else if (tabId === 'monitor') {
+      if (window.PwMonitor) {
+        if (typeof window.PwMonitor.start === 'function') {
+          window.PwMonitor.start();
+        } else if (typeof window.PwMonitor.load === 'function') {
+          window.PwMonitor.load();
+        }
+      }
+    } else if (tabId === 'notifications') {
+      if (window.PwNotifications && typeof window.PwNotifications.load === 'function') {
+        window.PwNotifications.load();
+      }
+    } else if (tabId === 'users') {
+      if (window.PwUsers) {
+        if (typeof window.PwUsers.loadUsersTab === 'function') {
+          window.PwUsers.loadUsersTab();
+        } else if (typeof window.PwUsers.load === 'function') {
+          window.PwUsers.load();
+        }
+      }
     } else if (tabId === 'settings') {
-      Settings.loadSettings();
+      if (typeof Settings !== 'undefined') Settings.loadSettings();
     } else if (tabId === 'backups') {
-      Backups.loadBackups();
+      if (typeof Backups !== 'undefined') Backups.loadBackups();
     } else if (tabId === 'tasks') {
-      Tasks.loadTasks();
+      if (typeof Tasks !== 'undefined') Tasks.loadTasks();
     } else if (tabId === 'webhooks') {
-      Webhooks.loadConfig();
+      if (typeof Webhooks !== 'undefined') Webhooks.loadConfig();
     } else if (tabId === 'logs') {
       if (typeof Logs !== 'undefined') {
         Logs.loadLogs();
         Logs.startPolling();
       }
+    }
+
+    if (tabId !== 'monitor' && window.PwMonitor && typeof window.PwMonitor.stop === 'function') {
+      window.PwMonitor.stop();
     }
 
     if (tabId !== 'logs' && typeof Logs !== 'undefined') {
@@ -293,6 +355,8 @@ const App = {
   },
 
   async handleSessionExpired() {
+    if (this._handlingExpiry) return;
+    this._handlingExpiry = true;
     if (this.sessionTimer) clearInterval(this.sessionTimer);
     if (this.refreshTimer) clearInterval(this.refreshTimer);
     try {
@@ -466,7 +530,7 @@ const App = {
 
     const toast = document.createElement('div');
     toast.dataset.msg = key;
-    toast.className = 'dockraft-toast';
+    toast.className = 'palworld-toast';
     toast.style.cssText = `
       position: relative;
       display: flex;
@@ -742,10 +806,93 @@ const App = {
   }
 };
 
+window.PwUtils = {
+  getEl(id) {
+    return document.getElementById(id);
+  },
+  escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  },
+  t(key, vars, fallback) {
+    let text = fallback != null ? String(fallback) : String(key || '');
+    if (window.I18n && typeof window.I18n.t === 'function') {
+      const resolved = window.I18n.t(key, fallback);
+      if (resolved && resolved !== key) text = resolved;
+    }
+    if (vars && typeof vars === 'object') {
+      Object.keys(vars).forEach((k) => {
+        text = text.replace(new RegExp(`\\{${k}\\}`, 'g'), String(vars[k]));
+      });
+    }
+    return text;
+  },
+  notify(message, type = 'info') {
+    const mapped = type === 'error' ? 'danger' : type;
+    if (typeof App !== 'undefined' && typeof App.showToast === 'function') {
+      App.showToast(message, mapped);
+    }
+  },
+  askConfirm(options) {
+    if (typeof App !== 'undefined' && typeof App.confirm === 'function') {
+      return App.confirm(options);
+    }
+    return Promise.resolve(window.confirm(typeof options === 'string' ? options : (options && options.message) || '¿Confirmar?'));
+  },
+  formatApiError(payload, statusCode) {
+    if (!payload) return statusCode ? `Error HTTP ${statusCode}` : 'Error inesperado';
+    if (typeof payload === 'string') return payload;
+    if (typeof payload.detail === 'string') return payload.detail;
+    if (Array.isArray(payload.detail)) {
+      return payload.detail.map(d => (d && d.msg ? d.msg : JSON.stringify(d))).join('; ');
+    }
+    if (typeof payload.error === 'string') return payload.error;
+    if (typeof payload.message === 'string') return payload.message;
+    return statusCode ? `Error HTTP ${statusCode}` : 'Error inesperado';
+  },
+  validateStrictInt(raw, min, max) {
+    const str = String(raw == null ? '' : raw).trim();
+    if (!/^\d+$/.test(str)) return { ok: false, value: null, error: 'Debe ser un entero válido.' };
+    const n = parseInt(str, 10);
+    if (!Number.isSafeInteger(n) || n < min || n > max) {
+      return { ok: false, value: null, error: `Fuera de rango (${min}..${max}).` };
+    }
+    return { ok: true, value: n, error: null };
+  },
+  validateHookCommand(raw, maxLen = 512) {
+    const str = String(raw == null ? '' : raw);
+    for (let i = 0; i < str.length; i++) {
+      const code = str.charCodeAt(i);
+      if (code < 32 || code === 127) {
+        return { ok: false, value: '', error: 'No se permiten saltos de línea ni caracteres de control.' };
+      }
+    }
+    const clean = str.trim();
+    if (clean.length > maxLen) {
+      return { ok: false, value: '', error: `Máximo ${maxLen} caracteres.` };
+    }
+    return { ok: true, value: clean, error: null };
+  }
+};
+
 window.App = App;
+window.switchTab = (tabId) => App.switchTab(tabId);
 window.toggleBannerDetails = () => App.toggleBannerDetails();
 
+window.addEventListener('pw:language_changed', () => {
+  if (typeof App !== 'undefined' && typeof App.updateBannerDetails === 'function' && window.__INITIAL_STATS__) {
+    try { App.updateBannerDetails(window.__INITIAL_STATS__); } catch (_) {}
+  }
+});
+
 document.addEventListener('DOMContentLoaded', () => {
+  if (window.I18n && typeof window.I18n.init === 'function') {
+    window.I18n.init();
+  }
   App.init();
 
   // Wire up logout button hover effect (inline style can't do :hover)
