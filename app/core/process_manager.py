@@ -13,6 +13,7 @@ from typing import Set, List, Deque, Dict, Any, Optional
 from fastapi import WebSocket
 
 from app.config import settings
+from app.core.instance_context import reset_current_instance_id, set_current_instance_id
 from app.core.pal_api_client import pal_api_client
 
 class ProcessManager:
@@ -24,11 +25,14 @@ class ProcessManager:
     """
     def __init__(self):
         self.process: Optional[asyncio.subprocess.Process] = None
-        self.status: str = "OFFLINE"  # OFFLINE, STARTING, RUNNING, STOPPING, INSTALLING
+        self.status: str = "OFFLINE"  # OFFLINE, STARTING, RUNNING, STOPPING, INSTALLING, ERROR
         self.connected_websockets: Set[WebSocket] = set()
         self.log_buffer: Deque[str] = deque(maxlen=1000)
         self._reader_task: Optional[asyncio.Task] = None
         self._log_file_task: Optional[asyncio.Task] = None
+        self._install_task: Optional[asyncio.Task] = None
+        self._installing_instance_id: Optional[str] = None
+        self._last_install_error: Optional[str] = None
         self.started_at: Optional[float] = None
         self._intentional_stop: bool = False
         self._server_up_detected: bool = False
@@ -36,11 +40,24 @@ class ProcessManager:
         self._proc_scan_cache: List[psutil.Process] = []
         self._proc_scan_ts: float = 0.0
 
-    def is_installed(self) -> bool:
+    def _get_install_dir(self, instance_id: Optional[str] = None) -> Path:
+        """Resuelve el directorio de instalación de binarios de Palworld."""
+        from app.core.instance_registry import instance_registry
+        paths = instance_registry.resolve_paths(instance_id)
+        return paths.get("palworld_data_dir", settings.palworld_data_dir)
+
+    def is_installed(self, instance_id: Optional[str] = None) -> bool:
         """Verifica si los binarios del servidor de Palworld están instalados."""
-        server_sh = settings.palworld_data_dir / "PalServer.sh"
-        shipping_bin = settings.palworld_data_dir / "Pal" / "Binaries" / "Linux" / "PalServer-Linux-Shipping"
+        data_dir = self._get_install_dir(instance_id)
+        server_sh = data_dir / "PalServer.sh"
+        shipping_bin = data_dir / "Pal" / "Binaries" / "Linux" / "PalServer-Linux-Shipping"
         return server_sh.exists() or shipping_bin.exists()
+
+    def is_installing(self) -> bool:
+        """Retorna True si existe una descarga/instalación de SteamCMD en curso."""
+        if self._install_task is not None and not self._install_task.done():
+            return True
+        return self.status == "INSTALLING"
 
     def _get_all_pal_processes(self, *, force_refresh: bool = False) -> List[psutil.Process]:
         """Obtiene todos los objetos psutil.Process activos pertenecientes al servidor de Palworld y sus subprocesos."""
@@ -133,11 +150,26 @@ class ProcessManager:
     def get_status(self, instance_id: Optional[str] = None) -> str:
         from app.core.instance_registry import resolve_instance_id, resolve_runtime
         iid = resolve_instance_id(instance_id)
+
+        if self.is_installing():
+            if self._installing_instance_id is None or self._installing_instance_id == iid:
+                return "INSTALLING"
+
         if iid != "main":
             rt = resolve_runtime(iid)
-            return rt.status if rt is not None else "OFFLINE"
+            if rt is not None:
+                if rt.status in ("INSTALLING", "STOPPING", "ERROR"):
+                    return rt.status
+                is_running = self._is_pal_process_running()
+                if rt.status in ("STARTING", "RUNNING"):
+                    if not is_running:
+                        rt.status = "OFFLINE"
+                        return "OFFLINE"
+                    return rt.status
+                return rt.status
+            return "OFFLINE"
 
-        if self.status in ("INSTALLING", "STOPPING"):
+        if self.status in ("INSTALLING", "STOPPING", "ERROR"):
             return self.status
 
         is_running = self._is_pal_process_running()
@@ -178,10 +210,18 @@ class ProcessManager:
                 dead_ws.add(ws)
         self.connected_websockets.difference_update(dead_ws)
 
-    async def broadcast_status(self, new_status: str) -> None:
+    async def broadcast_status(self, new_status: str, instance_id: Optional[str] = None) -> None:
         """Difunde una actualización de estado del servidor a todos los WebSockets conectados."""
+        from app.core.instance_registry import resolve_runtime
         self.status = new_status
-        payload = json.dumps({"type": "status", "status": new_status})
+        rt = resolve_runtime(instance_id)
+        if rt is not None:
+            rt.status = new_status
+        payload = json.dumps({
+            "type": "status",
+            "status": new_status,
+            "is_installed": self.is_installed(instance_id),
+        })
         dead_ws = set()
         for ws in self.connected_websockets:
             try:
@@ -294,30 +334,100 @@ class ProcessManager:
         except Exception:
             pass
 
-    async def start_server(self) -> Dict[str, Any]:
-        """Inicia el servidor Palworld Dedicated Server."""
-        current = self.get_status()
+    async def start_server(self, instance_id: Optional[str] = None) -> Dict[str, Any]:
+        """Inicia el servidor Palworld Dedicated Server, instalando automáticamente vía SteamCMD si falta PalServer.sh."""
+        from app.core.instance_registry import resolve_instance_id
+        iid = resolve_instance_id(instance_id)
+
+        if self.is_installing():
+            return {
+                "success": True,
+                "status": "INSTALLING",
+                "installing": True,
+                "already_installing": True,
+                "message": "La instalación de Palworld vía SteamCMD ya está en progreso. El servidor arrancará automáticamente al finalizar.",
+            }
+
+        current = self.get_status(iid)
         if current in ("RUNNING", "STARTING"):
             return {"success": False, "message": f"El servidor ya se encuentra en estado {current}."}
 
         if self._is_pal_process_running():
             return {"success": False, "message": "Ya existe una instancia de Palworld en ejecución en el sistema."}
 
-        if not self.is_installed():
-            return {"success": False, "message": "El servidor de Palworld no está instalado. Ve a la pestaña 'Setup' para instalarlo."}
+        if not self.is_installed(iid):
+            self._installing_instance_id = iid
+            self._last_install_error = None
+            await self.broadcast_status("INSTALLING", instance_id=iid)
+            await self.broadcast_log(
+                "[Palworld Server] Binarios del servidor no encontrados (PalServer.sh). "
+                "Iniciando instalación automática vía SteamCMD (AppID 2394010)..."
+            )
+            self._install_task = asyncio.create_task(
+                self._install_and_start_background(instance_id=iid, validate=True)
+            )
+            return {
+                "success": True,
+                "status": "INSTALLING",
+                "installing": True,
+                "message": "Instalando servidor de Palworld vía SteamCMD (2394010). Se iniciará automáticamente al completar.",
+            }
+
+        return await self._launch_installed_server(instance_id=iid)
+
+    async def _install_and_start_background(self, instance_id: Optional[str] = None, validate: bool = True) -> None:
+        """Ejecuta SteamCMD en segundo plano y arranca el servidor automáticamente al terminar con éxito."""
+        tok = set_current_instance_id(instance_id) if instance_id else None
+        try:
+            install_res = await self._run_steamcmd_install(validate=validate, instance_id=instance_id)
+            if install_res.get("success") and self.is_installed(instance_id):
+                await self.broadcast_log(
+                    "[Palworld Server] Instalación completada correctamente. "
+                    "Iniciando servidor con la configuración guardada en PalWorldSettings.ini..."
+                )
+                self._installing_instance_id = None
+                self._install_task = None
+                start_res = await self._launch_installed_server(instance_id=instance_id)
+                if not start_res.get("success"):
+                    err_msg = start_res.get("message") or "No se pudo arrancar el servidor tras la instalación."
+                    self._last_install_error = err_msg
+                    await self.broadcast_log(f"[Palworld Server] [ERROR] {err_msg}")
+                    await self.broadcast_status("ERROR", instance_id=instance_id)
+            else:
+                err_msg = install_res.get("message") or "La instalación con SteamCMD no generó PalServer.sh."
+                self._last_install_error = err_msg
+                await self.broadcast_log(f"[SteamCMD] [ERROR] Instalación fallida: {err_msg}")
+                self._installing_instance_id = None
+                self._install_task = None
+                await self.broadcast_status("ERROR", instance_id=instance_id)
+        except Exception as exc:
+            self._last_install_error = str(exc)
+            await self.broadcast_log(f"[SteamCMD] [ERROR] Fallo inesperado durante la instalación automática: {exc}")
+            self._installing_instance_id = None
+            self._install_task = None
+            await self.broadcast_status("ERROR", instance_id=instance_id)
+        finally:
+            if tok is not None:
+                reset_current_instance_id(tok)
+
+    async def _launch_installed_server(self, instance_id: Optional[str] = None) -> Dict[str, Any]:
+        """Lanza el binario instalado de Palworld respetando PalWorldSettings.ini y la configuración de la instancia."""
+        from app.core.instance_registry import resolve_runtime
+        rt = resolve_runtime(instance_id)
+        data_dir = self._get_install_dir(instance_id)
 
         self.status = "STARTING"
         self._intentional_stop = False
         self._server_up_detected = False
         self.started_at = time.time()
-        await self.broadcast_status("STARTING")
+        await self.broadcast_status("STARTING", instance_id=instance_id)
 
         # En sistemas Linux de producción se utiliza scripts/start.sh o PalServer.sh directamente
         start_script = Path("/home/steam/scripts/start.sh")
-        server_sh = settings.palworld_data_dir / "PalServer.sh"
+        server_sh = data_dir / "PalServer.sh"
 
         cmd: List[str] = []
-        cwd = str(settings.palworld_data_dir)
+        cwd = str(data_dir)
 
         if start_script.exists():
             cmd = ["/bin/bash", str(start_script)]
@@ -331,19 +441,20 @@ class ProcessManager:
             except Exception:
                 pass
 
-            # Construcción de argumentos dinámicos desde PalWorldSettings.ini y runtime_config
+            # Construcción de argumentos dinámicos desde la instancia, PalWorldSettings.ini y runtime_config
             from app.core.pal_settings_manager import pal_settings_manager
             ini = pal_settings_manager.read_settings()
             runtime = settings.runtime_config
 
-            game_port = ini.get("PublicPort") or settings.server_port or 8211
-            max_p = ini.get("ServerPlayerMaxNum") or settings.max_players or 32
+            game_port = (rt.server_port if rt is not None else None) or ini.get("PublicPort") or settings.server_port or 8211
+            max_p = (rt.max_players if rt is not None else None) or ini.get("ServerPlayerMaxNum") or settings.max_players or 32
+            q_port = (rt.query_port if rt is not None else None) or settings.query_port
 
             args = [
                 str(server_sh),
                 f"-port={game_port}",
                 f"-players={max_p}",
-                f"-queryport={settings.query_port}"
+                f"-queryport={q_port}"
             ]
             if runtime.get("community", False) or str(ini.get("bShowPlayerList", "")).lower() == "true":
                 args.append("-publiclobby")
@@ -354,11 +465,11 @@ class ProcessManager:
                 args.append(f"-publicip={pub_ip}")
             cmd = args
         else:
-            # Modo local / Simulación si no estamos en el contenedor
+            # Modo local / Simulación si solo existe el binario shipping sin PalServer.sh
             self._is_simulation = True
             await self.broadcast_log("[Palworld Server] Modo local detectado: PalServer.sh no encontrado en el PATH.")
             self.status = "RUNNING"
-            await self.broadcast_status("RUNNING")
+            await self.broadcast_status("RUNNING", instance_id=instance_id)
             return {"success": True, "message": "Modo simulación iniciado (entorno de desarrollo local)."}
 
         proc_kwargs = {}
@@ -382,7 +493,7 @@ class ProcessManager:
             return {"success": True, "message": "Servidor de Palworld iniciando...", "pid": self.process.pid}
         except Exception as e:
             self.status = "OFFLINE"
-            await self.broadcast_status("OFFLINE")
+            await self.broadcast_status("OFFLINE", instance_id=instance_id)
             await self.broadcast_log(f"[Palworld Server] [ERROR] No se pudo lanzar el servidor: {e}")
             return {"success": False, "message": str(e)}
 
@@ -516,28 +627,25 @@ class ProcessManager:
         await asyncio.sleep(2)
         return await self.start_server()
 
-    async def install_server(self, validate: bool = True) -> Dict[str, Any]:
-        """Instala o actualiza el servidor Palworld usando SteamCMD con reintento automático."""
-        if self.get_status() in ("RUNNING", "STARTING", "INSTALLING"):
-            return {"success": False, "message": f"No se puede instalar mientras el servidor está en estado {self.status}."}
+    async def _run_steamcmd_install(self, validate: bool = True, instance_id: Optional[str] = None) -> Dict[str, Any]:
+        """Ejecuta SteamCMD (+force_install_dir <ruta> +login anonymous +app_update 2394010 [validate] +quit) emitiendo logs en vivo."""
+        install_dir = self._get_install_dir(instance_id)
+        install_dir.mkdir(parents=True, exist_ok=True)
 
-        self.status = "INSTALLING"
-        await self.broadcast_status("INSTALLING")
         await self.broadcast_log("========================================================================")
         await self.broadcast_log(" INICIANDO DESCARGA / ACTUALIZACIÓN DE PALWORLD SERVER CON STEAMCMD ")
-        await self.broadcast_log(" Palworld Dedicated Server (SteamCMD)                               ")
+        await self.broadcast_log(f" Ruta de instalación: {install_dir} | AppID: 2394010")
         await self.broadcast_log("========================================================================")
 
         steamcmd_exe = "/home/steam/steamcmd/steamcmd.sh"
         if not os.path.exists(steamcmd_exe):
             steamcmd_exe = shutil.which("steamcmd") or "steamcmd"
 
-        # Comando estándar oficial de SteamCMD para Palworld Linux
         cmd = [
             steamcmd_exe,
-            "+force_install_dir", str(settings.palworld_data_dir),
+            "+force_install_dir", str(install_dir),
             "+login", "anonymous",
-            "+app_update", "2394010"
+            "+app_update", "2394010",
         ]
         if validate:
             cmd.append("validate")
@@ -553,7 +661,7 @@ class ProcessManager:
                 proc = await asyncio.create_subprocess_exec(
                     *cmd,
                     stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT
+                    stderr=asyncio.subprocess.STDOUT,
                 )
 
                 while proc.stdout and not proc.stdout.at_eof():
@@ -567,34 +675,49 @@ class ProcessManager:
                     await self.broadcast_log("========================================================================")
                     await self.broadcast_log(" INSTALACIÓN DE PALWORLD DEDICATED SERVER FINALIZADA CORRECTAMENTE ")
                     await self.broadcast_log("========================================================================")
-                    self.status = "OFFLINE"
-                    await self.broadcast_status("OFFLINE")
                     return {"success": True, "message": "Instalación de Palworld completada con éxito."}
-                else:
-                    if attempt < max_attempts:
-                        await self.broadcast_log(f"[SteamCMD] Intento {attempt} finalizó con código {rc}. Reintentando automáticamente tras actualización de SteamCMD...")
-                        continue
 
-                    self.status = "OFFLINE"
-                    await self.broadcast_status("OFFLINE")
-                    await self.broadcast_log(f"[SteamCMD] Error: El proceso terminó con código {rc}")
-                    return {"success": False, "message": f"SteamCMD falló con código {rc}"}
+                if attempt < max_attempts:
+                    await self.broadcast_log(f"[SteamCMD] Intento {attempt} finalizó con código {rc}. Reintentando automáticamente tras actualización de SteamCMD...")
+                    continue
+
+                await self.broadcast_log(f"[SteamCMD] Error: El proceso terminó con código {rc}")
+                return {"success": False, "message": f"SteamCMD falló con código {rc}"}
             except FileNotFoundError:
-                self.status = "OFFLINE"
-                await self.broadcast_status("OFFLINE")
                 await self.broadcast_log("[SteamCMD] Binario 'steamcmd' no encontrado en el sistema. Asegúrate de ejecutar dentro del contenedor Docker.")
                 return {"success": False, "message": "SteamCMD no encontrado en el sistema."}
             except Exception as e:
                 if attempt < max_attempts:
                     await self.broadcast_log(f"[SteamCMD] Excepción en intento {attempt}: {e}. Reintentando...")
                     continue
-                self.status = "OFFLINE"
-                await self.broadcast_status("OFFLINE")
                 await self.broadcast_log(f"[SteamCMD] Error durante la instalación: {e}")
                 return {"success": False, "message": str(e)}
 
-        self.status = "OFFLINE"
-        await self.broadcast_status("OFFLINE")
         return {"success": False, "message": "Error desconocido en la instalación."}
+
+    async def install_server(self, validate: bool = True, instance_id: Optional[str] = None) -> Dict[str, Any]:
+        """Instala o actualiza el servidor Palworld usando SteamCMD (acción manual de admin/owner desde el Hub)."""
+        if self.is_installing():
+            return {
+                "success": False,
+                "status": "INSTALLING",
+                "message": "Ya hay una instalación o actualización de SteamCMD en progreso.",
+            }
+        if self.get_status(instance_id) in ("RUNNING", "STARTING"):
+            return {"success": False, "message": f"No se puede instalar mientras el servidor está en estado {self.status}."}
+
+        self._installing_instance_id = instance_id
+        self._last_install_error = None
+        await self.broadcast_status("INSTALLING", instance_id=instance_id)
+        try:
+            res = await self._run_steamcmd_install(validate=validate, instance_id=instance_id)
+            if res.get("success"):
+                await self.broadcast_status("OFFLINE", instance_id=instance_id)
+            else:
+                self._last_install_error = res.get("message")
+                await self.broadcast_status("ERROR", instance_id=instance_id)
+            return res
+        finally:
+            self._installing_instance_id = None
 
 process_manager = ProcessManager()

@@ -3552,6 +3552,16 @@ body {
   color: #e3ac4b;
 }
 
+.overview-val.status-text-inline.installing {
+  color: #58a6ff;
+  font-weight: 700;
+}
+
+.overview-val.status-text-inline.error {
+  color: #f85149;
+  font-weight: 700;
+}
+
 .overview-val.highlight-tz {
   color: #b4a9e8;
 }
@@ -3931,6 +3941,11 @@ textarea.form-input:focus {
 
 .hub-status-dot.starting {
   background-color: var(--status-starting);
+}
+
+.hub-status-dot.installing {
+  background-color: #58a6ff;
+  box-shadow: 0 0 0 3px rgba(88, 166, 255, 0.22);
 }
 
 .hub-card-title {

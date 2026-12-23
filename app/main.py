@@ -317,6 +317,8 @@ class RbacMiddleware:
         if path.startswith("/api/notifications"):
             return "settings"
         if path.startswith("/api/instances"):
+            if method == "POST" and path.endswith(("/start", "/stop", "/restart", "/start-all", "/stop-all")):
+                return "power"
             return "instances"
         if path.startswith("/api/files"):
             return "files"
@@ -410,12 +412,18 @@ class RbacMiddleware:
             return
 
         req_perm = self._required_permission(method, norm)
+        target_iid = iid
+        if norm.startswith("/api/instances/") and req_perm == "power":
+            parts = norm.split("/")
+            if len(parts) >= 5 and parts[3] not in ("start-all", "stop-all"):
+                target_iid = sanitize_instance_id(parts[3], default=iid)
+
         if req_perm == "system.backup":
             allowed = await asyncio.to_thread(rbac_manager.has_permission, uid, "system.backup", "*")
         else:
-            allowed = await asyncio.to_thread(rbac_manager.has_permission, uid, req_perm, iid)
+            allowed = await asyncio.to_thread(rbac_manager.has_permission, uid, req_perm, target_iid)
             if not allowed and req_perm == "logs" and method == "GET":
-                allowed = await asyncio.to_thread(rbac_manager.has_instance_access, uid, iid)
+                allowed = await asyncio.to_thread(rbac_manager.has_instance_access, uid, target_iid)
 
         if not allowed:
             await self._send_json_error(send, 403, f"Permiso denegado: se requiere '{req_perm}'.")
@@ -554,18 +562,24 @@ class PlayerActionRequest(BaseModel):
 
 
 def _build_server_stats_dict() -> Dict[str, Any]:
-    installed = process_manager.is_installed()
-    curr_status = process_manager.get_status()
+    rt = instance_registry.resolve_runtime()
+    active_iid = rt.instance_id if rt is not None else ""
+    installed = process_manager.is_installed(active_iid or None)
+    curr_status = process_manager.get_status(active_iid or None)
     metrics = metrics_manager.get_current_metrics()
     ini = pal_settings_manager.read_settings()
 
-    server_name = ini.get("ServerName") or settings.server_name
+    server_name = (rt.name if rt is not None else None) or ini.get("ServerName") or settings.server_name
     server_desc = ini.get("ServerDescription") or settings.server_description
-    game_port = ini.get("PublicPort") or settings.server_port
-    max_players = ini.get("ServerPlayerMaxNum") or settings.max_players
+    game_port = (rt.server_port if rt is not None else None) or ini.get("PublicPort") or settings.server_port
+    query_port = (rt.query_port if rt is not None else None) or settings.query_port
+    rcon_port = (rt.rcon_port if rt is not None else None) or settings.rcon_port
+    rest_api_port = (rt.rest_api_port if rt is not None else None) or settings.rest_api_port
+    max_players = (rt.max_players if rt is not None else None) or ini.get("ServerPlayerMaxNum") or settings.max_players
+    public_address = rt.public_address if rt is not None else ""
     tz_str = os.getenv("TZ", "America/Guayaquil")
 
-    is_off = (curr_status == "OFFLINE")
+    is_off = curr_status in ("OFFLINE", "INSTALLING", "ERROR")
     pid = None if is_off else process_manager.get_server_pid()
     started_at_str = "--"
     if process_manager.started_at and not is_off:
@@ -575,8 +589,10 @@ def _build_server_stats_dict() -> Dict[str, Any]:
     crossplay_on = any(k in cp_raw for k in ("xbox", "ps5", "true", "activado", "habilitado"))
 
     return {
+        "instance_id": active_iid,
         "status": curr_status,
         "is_installed": installed,
+        "install_error": process_manager._last_install_error if curr_status == "ERROR" else None,
         "pid": pid,
         "started_at": None if is_off else process_manager.started_at,
         "started_at_str": started_at_str,
@@ -597,9 +613,10 @@ def _build_server_stats_dict() -> Dict[str, Any]:
         "max_players": max_players,
         "server_name": server_name,
         "server_port": game_port,
-        "query_port": settings.query_port,
-        "rcon_port": settings.rcon_port,
-        "rest_api_port": settings.rest_api_port,
+        "query_port": query_port,
+        "rcon_port": rcon_port,
+        "rest_api_port": rest_api_port,
+        "public_address": public_address,
         "motd": server_desc,
         "server_fps": 0.0 if is_off else metrics.get("server_fps", 0.0),
         "server_type": "palworld",
@@ -848,6 +865,7 @@ async def _handle_websocket_connection(websocket: WebSocket):
         await websocket.send_text(json.dumps({
             "type": "init",
             "status": process_manager.get_status(),
+            "is_installed": process_manager.is_installed(),
             "history": list(process_manager.log_buffer),
         }))
         while True:

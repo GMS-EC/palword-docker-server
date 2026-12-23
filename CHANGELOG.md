@@ -31,8 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Streamlined `.tar.gz` backup list with download/restore/delete actions, banner linking to `Tareas`, and a 6-field automatic backup policy panel synchronized with `tasks_config` (`Broadcast` RCON pre/post hooks).
 - **Per-Server `Webhooks` UX**:
   - Focused strictly on Discord Webhooks with toggle switches for all events, auto-save on change with rollback on API errors, and a compact save icon button beside the Webhook URL input (Enter key supported).
-- **Admin-Only SteamCMD Management**:
-  - Removed the per-server `Instalador` tab and console redirect banner so delegated users cannot reinstall binaries or alter admin credentials; SteamCMD (`2394010`) update/validation stays available to admins in the Hub.
+- **On-Demand SteamCMD Auto-Install & Pre-Install Settings**:
+  - Starting an instance without `PalServer.sh` automatically launches SteamCMD (`2394010`) in the background, streams live progress to `Consola` in `INSTALLING` state (preventing concurrent installs), and auto-starts the server upon completion.
+  - Users with `settings` permission can configure and save `PalWorldSettings.ini` before the binary is installed, while ports, max players, Playit.gg, and resource limits remain locked to `owner`/`admin` (`403`).
+  - Removed the per-server `Instalador` tab and legacy `'Setup'` prompts; SteamCMD (`2394010`) manual update/validation stays available to admins in the Hub.
 
 ### Fixed
 - **Diagnostics Endpoint & Language Event Sync**:

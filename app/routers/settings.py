@@ -2,15 +2,63 @@
 
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from app.config import settings
 from app.core.activity_manager import activity_manager
 from app.core.fs_utils import atomic_write_text
 from app.core.pal_settings_manager import DEFAULT_PALWORLD_SETTINGS, pal_settings_manager
+from app.core.rbac_manager import rbac_manager
 from app.core.security import require_auth
 
 router = APIRouter(tags=["settings"], dependencies=[Depends(require_auth)])
+
+_ADMIN_ONLY_INI_KEYS = frozenset({
+    "PublicPort",
+    "RCONPort",
+    "RESTAPIPort",
+    "ServerPlayerMaxNum",
+    "PublicIP",
+})
+
+_ADMIN_ONLY_RUNTIME_KEYS = frozenset({
+    "server_port",
+    "query_port",
+    "rcon_port",
+    "rest_api_port",
+    "max_players",
+    "public_address",
+    "public_query_address",
+    "palworld_data_dir",
+    "data_dir",
+    "backups_dir",
+    "memory_limit",
+    "cpu_limit",
+    "disk_limit",
+    "assigned_memory_mb",
+    "disk_limit_mb",
+})
+
+
+def _is_admin_actor(request: Request) -> bool:
+    actor = rbac_manager.resolve_request_actor(request)
+    if not actor:
+        return False
+    if actor.get("legacy_full_access"):
+        return True
+    user = actor.get("user") or {}
+    if user.get("is_owner") or user.get("role_id") == "admin":
+        return True
+    uid = user.get("id")
+    if uid is not None:
+        return rbac_manager.has_permission(int(uid), "instances", "*")
+    return False
+
+
+def _values_differ(old_val: Any, new_val: Any) -> bool:
+    if old_val == new_val:
+        return False
+    return str(old_val).strip() != str(new_val).strip()
 
 
 @router.get("/api/settings")
@@ -38,11 +86,37 @@ async def api_get_settings():
 
 
 @router.post("/api/settings")
-async def api_save_settings(payload: Dict[str, Any]):
+async def api_save_settings(payload: Dict[str, Any], request: Request):
     ini_updates = dict(payload.get("ini_settings") or {})
     runtime_updates = dict(payload.get("runtime_config") or {})
 
-    for key in ("server_name", "server_description", "server_password", "admin_server_password", "max_players"):
+    is_admin = _is_admin_actor(request)
+    if not is_admin:
+        current_ini = pal_settings_manager.read_settings()
+        for restricted_key in _ADMIN_ONLY_INI_KEYS:
+            if restricted_key in ini_updates:
+                if _values_differ(current_ini.get(restricted_key), ini_updates[restricted_key]):
+                    raise HTTPException(
+                        status_code=403,
+                        detail=f"Permiso denegado: solo un administrador puede modificar '{restricted_key}'.",
+                    )
+                ini_updates.pop(restricted_key, None)
+
+        for restricted_rt in _ADMIN_ONLY_RUNTIME_KEYS:
+            if restricted_rt in payload or restricted_rt in runtime_updates:
+                submitted = payload.get(restricted_rt, runtime_updates.get(restricted_rt))
+                current_val = settings.runtime_config.get(restricted_rt, getattr(settings, restricted_rt, None))
+                if _values_differ(current_val, submitted):
+                    raise HTTPException(
+                        status_code=403,
+                        detail=f"Permiso denegado: solo un administrador puede modificar '{restricted_rt}'.",
+                    )
+                runtime_updates.pop(restricted_rt, None)
+
+    allowed_top_keys = ("server_name", "server_description", "server_password", "admin_server_password")
+    if is_admin:
+        allowed_top_keys = allowed_top_keys + ("max_players",)
+    for key in allowed_top_keys:
         if key in payload:
             runtime_updates[key] = payload[key]
     if "autostart_server" in payload:
@@ -56,13 +130,15 @@ async def api_save_settings(payload: Dict[str, Any]):
         "ServerDescription": "server_description",
         "ServerPassword": "server_password",
         "AdminPassword": "admin_server_password",
-        "ServerPlayerMaxNum": "max_players",
     }
+    if is_admin:
+        mapping["ServerPlayerMaxNum"] = "max_players"
     for ini_key, rt_key in mapping.items():
         if ini_key in ini_updates:
             runtime_updates[rt_key] = ini_updates[ini_key]
 
-    settings.save_runtime_config(runtime_updates)
+    if runtime_updates:
+        settings.save_runtime_config(runtime_updates)
     if ini_updates:
         pal_settings_manager.update_settings(ini_updates)
     activity_manager.log("Ajustes", "Configuraciones de Palworld actualizadas")
@@ -88,6 +164,15 @@ async def api_settings_raw_post(request: Request):
     text = (await request.body()).decode("utf-8", errors="replace")
     if not text.strip():
         return {"success": False, "message": "Contenido del archivo INI vacío."}
+    if not _is_admin_actor(request):
+        current_ini = pal_settings_manager.read_settings()
+        submitted_ini = pal_settings_manager.parse_option_settings(text)
+        for restricted_key in _ADMIN_ONLY_INI_KEYS:
+            if restricted_key in submitted_ini and _values_differ(current_ini.get(restricted_key), submitted_ini[restricted_key]):
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Permiso denegado: solo un administrador puede modificar '{restricted_key}' en PalWorldSettings.ini.",
+                )
     pal_settings_manager.config_dir.mkdir(parents=True, exist_ok=True)
     atomic_write_text(pal_settings_manager.settings_file, text)
     activity_manager.log("Ajustes", "PalWorldSettings.ini actualizado en modo RAW")
@@ -98,7 +183,7 @@ async def api_settings_raw_post(request: Request):
 async def api_settings_reset():
     current = pal_settings_manager.read_settings()
     defaults = dict(DEFAULT_PALWORLD_SETTINGS)
-    for k in ("ServerPassword", "AdminPassword", "PublicPort", "RCONPort", "RESTAPIPort", "ServerName"):
+    for k in ("ServerPassword", "AdminPassword", "PublicPort", "RCONPort", "RESTAPIPort", "ServerPlayerMaxNum", "PublicIP", "ServerName"):
         if k in current:
             defaults[k] = current[k]
     pal_settings_manager.write_all_settings(defaults)
@@ -117,7 +202,14 @@ async def api_config_get():
 
 
 @router.post("/api/config")
-async def api_config_post(payload: Dict[str, Any]):
+async def api_config_post(payload: Dict[str, Any], request: Request):
+    if not _is_admin_actor(request):
+        for restricted_rt in _ADMIN_ONLY_RUNTIME_KEYS:
+            if restricted_rt in payload:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Permiso denegado: solo un administrador puede modificar '{restricted_rt}'.",
+                )
     settings.save_runtime_config(payload)
     activity_manager.log("Ajustes", "Configuración de runtime actualizada")
     return {"success": True, "config": settings.runtime_config}

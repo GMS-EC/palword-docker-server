@@ -18,15 +18,19 @@
     <div class="overview-col">
       <div class="overview-item">
         <span class="overview-label" data-i18n="banner_status_label">Estado del Servidor:</span>
-        <span class="overview-val status-text-inline {{ 'offline' if not is_installed or server_status == 'OFFLINE' else server_status|lower }}" id="top-server-status">
-          {%- if not is_installed -%}
-            Sin instalar
+        <span class="overview-val status-text-inline {{ 'installing' if server_status == 'INSTALLING' else ('offline' if not is_installed or server_status == 'OFFLINE' else server_status|lower) }}" id="top-server-status">
+          {%- if server_status == 'INSTALLING' -%}
+            Instalando...
+          {%- elif not is_installed -%}
+            Pendiente de instalación
           {%- elif server_status == 'RUNNING' -%}
             En línea
           {%- elif server_status == 'STARTING' -%}
             Iniciando...
           {%- elif server_status == 'STOPPING' -%}
             Deteniendo...
+          {%- elif server_status == 'ERROR' -%}
+            Error
           {%- else -%}
             Apagado
           {%- endif -%}
@@ -58,7 +62,7 @@
       </div>
       <div class="overview-item">
         <span class="overview-label" data-i18n="banner_players_label">Domadores Online:</span>
-        <span class="overview-val highlight-players" id="top-server-players">{{ (stats.online_players ~ ' / ' ~ stats.max_players) if is_installed and stats.max_players is defined else '0 / 32' }}</span>
+        <span class="overview-val highlight-players" id="top-server-players">{{ (stats.online_players ~ ' / ' ~ stats.max_players) if stats.max_players is defined else '0 / 32' }}</span>
       </div>
       <div class="overview-item">
         <span class="overview-label" data-i18n="banner_crossplay_label">Juego Cruzado:</span>
@@ -70,7 +74,7 @@
     <div class="overview-col">
       <div class="overview-item">
         <span class="overview-label" data-i18n="banner_name_label">Nombre del Servidor:</span>
-        <span class="overview-val highlight-name" id="top-server-name" style="color: #58a6ff; font-weight: 700;">{{ server_name if is_installed else '--' }}</span>
+        <span class="overview-val highlight-name" id="top-server-name" style="color: #58a6ff; font-weight: 700;">{{ server_name or 'Palworld Dedicated Server' }}</span>
       </div>
       <div class="overview-item">
         <span class="overview-label" data-i18n="banner_version_label">Puerto de Juego:</span>
@@ -78,7 +82,7 @@
       </div>
       <div class="overview-item">
         <span class="overview-label" data-i18n="banner_desc_label">Descripción:</span>
-        <span class="overview-val motd-val" id="top-server-motd">{{ motd if is_installed else 'Palworld Dedicated Server' }}</span>
+        <span class="overview-val motd-val" id="top-server-motd">{{ motd or 'Palworld Dedicated Server' }}</span>
       </div>
     </div>
   </div>

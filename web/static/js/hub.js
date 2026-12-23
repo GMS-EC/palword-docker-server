@@ -79,20 +79,26 @@
   function normalizeStatus(rawStatus) {
     const upper = String(rawStatus || "OFFLINE").toUpperCase();
     if (upper === "RUNNING" || upper === "ONLINE") return "RUNNING";
+    if (upper === "INSTALLING") return "INSTALLING";
     if (upper === "STARTING") return "STARTING";
     if (upper === "STOPPING") return "STOPPING";
+    if (upper === "ERROR") return "ERROR";
     return "OFFLINE";
   }
 
-  function statusLabel(status) {
+  function statusLabel(status, isInstalled) {
     if (status === "RUNNING") return tr("hub.status_running", null, "En línea");
+    if (status === "INSTALLING") return tr("hub.status_installing", null, "Instalando...");
     if (status === "STARTING") return tr("hub.status_starting", null, "Iniciando");
     if (status === "STOPPING") return tr("hub.status_stopping", null, "Deteniendo");
+    if (status === "ERROR") return tr("hub.status_error", null, "Error");
+    if (isInstalled === false) return tr("hub.status_pending_install", null, "Pendiente de instalación");
     return tr("hub.status_offline", null, "Apagado");
   }
 
   function statusDotClass(status) {
     if (status === "RUNNING") return "running";
+    if (status === "INSTALLING") return "installing";
     if (status === "STARTING" || status === "STOPPING") return "starting";
     return "offline";
   }
@@ -337,7 +343,9 @@
     const canManageInstances = hasPermission("instances");
     grid.innerHTML = visibleInstances.map(function (inst) {
       const status = normalizeStatus(inst.status);
+      const isInstalled = inst.is_installed !== false;
       const isRunning = status === "RUNNING";
+      const isInstalling = status === "INSTALLING";
       const isStarting = status === "STARTING";
       const isStopping = status === "STOPPING";
       const isActive = inst.id === state.activeInstanceId;
@@ -356,8 +364,11 @@
       const safeName = esc(displayName);
       const safeMap = esc(mapName);
       const activeBorder = isActive ? " border-color: rgba(60, 163, 116, 0.55);" : "";
+      const stLabel = statusLabel(status, isInstalled);
 
-      const powerButtons = isStopping
+      const powerButtons = isInstalling
+        ? '<button type="button" class="btn btn-outline" disabled style="padding: 6px 10px; font-size: 0.78rem; color: #58a6ff; border-color: rgba(88, 166, 255, 0.45); opacity: 0.85; cursor: not-allowed;">' + esc(tr("hub.status_installing", null, "Instalando...")) + "</button>"
+        : isStopping
         ? '<button type="button" class="btn btn-outline" disabled style="padding: 6px 10px; font-size: 0.78rem; opacity: 0.55; cursor: not-allowed;">' + esc(tr("hub.status_stopping", null, "Deteniendo...")) + "</button>"
         : (isRunning || isStarting)
         ? '<button type="button" class="btn btn-outline" data-hub-action="stop" data-instance-id="' + safeId + '" data-instance-name="' + safeName + '" style="padding: 6px 10px; font-size: 0.78rem; color: var(--status-offline); border-color: rgba(248, 81, 73, 0.4);">' + esc(tr("btn.stop", null, "Detener")) + "</button>" +
@@ -376,14 +387,14 @@
         '<article class="hub-server-card" data-instance-card="' + safeId + '" style="' + activeBorder + '">' +
           '<div class="hub-card-top">' +
             '<div style="display: flex; align-items: center; gap: 9px; min-width: 0;">' +
-              '<span class="hub-status-dot ' + statusDotClass(status) + '" title="' + esc(statusLabel(status)) + '"></span>' +
+              '<span class="hub-status-dot ' + statusDotClass(status) + '" title="' + esc(stLabel) + '"></span>' +
               '<div style="min-width: 0;">' +
                 '<h4 class="hub-card-title" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">' + safeName + "</h4>" +
-                '<div class="hub-card-sub">' + safeMap + " · " + esc(statusLabel(status)) + "</div>" +
+                '<div class="hub-card-sub">' + safeMap + " · " + esc(stLabel) + "</div>" +
               "</div>" +
             "</div>" +
             '<div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">' +
-              '<span class="badge" style="font-size: 0.68rem; text-transform: uppercase;">' + esc(statusLabel(status)) + "</span>" +
+              '<span class="badge" style="font-size: 0.68rem; text-transform: uppercase;">' + esc(stLabel) + "</span>" +
             "</div>" +
           "</div>" +
 
@@ -487,7 +498,9 @@
       });
       const data = await res.json().catch(function () { return {}; });
       if (!res.ok || data.success === false) {
-        notify(data.error || data.detail || ("No se pudo ejecutar '" + action + "' en " + displayName), "error");
+        notify(data.error || data.detail || data.message || ("No se pudo ejecutar '" + action + "' en " + displayName), "error");
+      } else if (data.status === "INSTALLING" || data.installing) {
+        notify(data.message || tr("hub.installing_started", null, "Instalando Palworld vía SteamCMD (2394010). Se iniciará automáticamente al completar."), "info");
       } else {
         const doneLabel = action === "start" ? "iniciado" : action === "stop" ? "detenido" : "reiniciándose";
         notify("Servidor " + displayName + " " + doneLabel + ".", "success");

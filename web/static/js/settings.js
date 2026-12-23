@@ -44,6 +44,27 @@ const Settings = {
     });
   },
 
+  _canManageResources() {
+    const ctx = window.__PW_CTX__;
+    if (!ctx || !Array.isArray(ctx.permissions)) return true;
+    return ctx.permissions.indexOf('*') !== -1 || ctx.permissions.indexOf('instances') !== -1;
+  },
+
+  applyResourceFieldLocks() {
+    const canManage = this._canManageResources();
+    const adminOnlyIds = ['prop-ServerPlayerMaxNum', 'prop-PublicPort', 'prop-RCONPort', 'prop-RESTAPIPort'];
+    adminOnlyIds.forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.disabled = !canManage;
+      if (!canManage) {
+        el.title = this._t('settings_admin_only_hint', 'Solo un administrador puede modificar límites y puertos.');
+      } else {
+        el.removeAttribute('title');
+      }
+    });
+  },
+
   updateHeaderProfile() {
     const isInstalled = this.serverStatus.is_installed !== false;
     const status = this.serverStatus.status || 'OFFLINE';
@@ -52,21 +73,27 @@ const Settings = {
     const emptyState = document.getElementById('settings-empty-state');
     const container = document.getElementById('settings-container');
 
-    if (emptyState && container) {
-      if (!isInstalled) {
-        emptyState.style.display = 'block';
-        container.style.display = 'none';
-      } else {
-        emptyState.style.display = 'none';
-        container.style.display = 'block';
-      }
-    }
+    // Permitir siempre configurar PalWorldSettings.ini antes o después de instalar los binarios
+    if (emptyState) emptyState.style.display = 'none';
+    if (container) container.style.display = 'block';
+    this.applyResourceFieldLocks();
 
     const isRunning = status === 'RUNNING';
     const isStarting = status === 'STARTING';
     const isStopping = status === 'STOPPING';
-    const color = isRunning ? '#3fb950' : (isStarting ? '#d29922' : (isStopping ? '#f85149' : '#8b949e'));
-    const text = isRunning ? 'En Ejecución' : (isStarting ? 'Iniciando...' : (isStopping ? 'Deteniendo...' : 'Apagado'));
+    const isInstalling = status === 'INSTALLING';
+    const color = isRunning ? '#3fb950' : (isInstalling ? '#58a6ff' : (isStarting ? '#d29922' : (isStopping ? '#f85149' : '#8b949e')));
+    const text = isRunning
+      ? this._t('banner_status_running', 'En Ejecución')
+      : (isInstalling
+        ? this._t('banner_status_installing', 'Instalando...')
+        : (isStarting
+          ? this._t('banner_status_starting', 'Iniciando...')
+          : (isStopping
+            ? this._t('banner_status_stopping', 'Deteniendo...')
+            : (!isInstalled
+              ? this._t('banner_pending_install', 'Pendiente de instalación')
+              : this._t('banner_status_offline', 'Apagado')))));
 
     if (statusEl) {
       statusEl.innerHTML = `<span class="badge" style="display:inline-flex; align-items:center; background-color: rgba(255,255,255,0.06); border: 1px solid ${color}; color: ${color}; font-size: 0.8rem; padding: 4px 10px;"><span style="display:inline-block; width:7px; height:7px; border-radius:50%; background-color:${color}; margin-right:6px;"></span>${text}</span>`;
@@ -299,6 +326,7 @@ const Settings = {
     const payload = {};
     const inputs = document.querySelectorAll('.prop-input');
     inputs.forEach(input => {
+      if (input.disabled) return;
       const key = input.getAttribute('data-key');
       if (!key) return;
 

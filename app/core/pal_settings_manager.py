@@ -96,8 +96,28 @@ class PalSettingsManager:
     respetando tipos de datos (strings entrecomillados, floats, booleans y arrays).
     """
     def __init__(self):
-        self.config_dir: Path = settings.palworld_data_dir / "Pal" / "Saved" / "Config" / "LinuxServer"
-        self.settings_file: Path = self.config_dir / "PalWorldSettings.ini"
+        self._custom_config_dir: Optional[Path] = None
+        self._custom_settings_file: Optional[Path] = None
+
+    @property
+    def config_dir(self) -> Path:
+        if self._custom_config_dir is not None:
+            return self._custom_config_dir
+        return settings.palworld_data_dir / "Pal" / "Saved" / "Config" / "LinuxServer"
+
+    @config_dir.setter
+    def config_dir(self, value: Path) -> None:
+        self._custom_config_dir = Path(value)
+
+    @property
+    def settings_file(self) -> Path:
+        if self._custom_settings_file is not None:
+            return self._custom_settings_file
+        return self.config_dir / "PalWorldSettings.ini"
+
+    @settings_file.setter
+    def settings_file(self, value: Path) -> None:
+        self._custom_settings_file = Path(value)
 
     def _ensure_paths(self):
         self.config_dir.mkdir(parents=True, exist_ok=True)

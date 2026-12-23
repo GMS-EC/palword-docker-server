@@ -21,7 +21,8 @@
     t_console_welcome_toast: 'Bienvenido: Instala o actualiza tu servidor de Palworld',
 
     // --- Not-installed banner ---
-    t_console_banner_no_install: 'No instalado',
+    t_console_banner_no_install: 'Pendiente de instalación',
+    t_console_installing_toast: 'Instalando servidor de Palworld vía SteamCMD (2394010). Se iniciará automáticamente al terminar.',
 
     // --- Top overview (installed server) ---
     t_console_type_server: 'Servidor',
@@ -65,7 +66,8 @@
     t_console_welcome_toast: 'Welcome: install or update your Palworld server',
 
     // --- Not-installed banner ---
-    t_console_banner_no_install: 'Not installed',
+    t_console_banner_no_install: 'Pending installation',
+    t_console_installing_toast: 'Installing Palworld server via SteamCMD (2394010). It will start automatically once finished.',
 
     // --- Top overview (installed server) ---
     t_console_type_server: 'Server',

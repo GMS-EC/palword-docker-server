@@ -129,6 +129,7 @@ async def api_list_instances(request: Request):
     for it in items:
         st = process_manager.get_status(it["id"])
         it["status"] = st
+        it["is_installed"] = process_manager.is_installed(it["id"])
         if st == "RUNNING":
             metrics = metrics_manager.get_current_metrics()
             it["players_online"] = len(player_manager._current_online)
@@ -145,12 +146,12 @@ async def api_start_all_instances():
     results = []
     for it in items:
         iid = it["id"]
-        if process_manager.get_status(iid) in ("RUNNING", "STARTING"):
+        if process_manager.get_status(iid) in ("RUNNING", "STARTING", "INSTALLING"):
             results.append({"id": iid, "status": "already_running"})
             continue
         tok = set_current_instance_id(iid)
         try:
-            res = await process_manager.start_server()
+            res = await process_manager.start_server(instance_id=iid)
             results.append({"id": iid, "result": res})
         finally:
             reset_current_instance_id(tok)
@@ -183,7 +184,7 @@ async def api_start_instance(instance_id: str):
         raise HTTPException(status_code=404, detail="Instancia no encontrada.")
     tok = set_current_instance_id(instance_id)
     try:
-        res = await process_manager.start_server()
+        res = await process_manager.start_server(instance_id=instance_id)
     finally:
         reset_current_instance_id(tok)
     activity_manager.log("Instancias", f"Iniciando instancia '{instance_id}'.")
@@ -346,6 +347,7 @@ async def api_system_monitor():
     for it in instances:
         st = process_manager.get_status(it["id"])
         it["status"] = st
+        it["is_installed"] = process_manager.is_installed(it["id"])
         if st == "RUNNING":
             online_instances += 1
             it["players_online"] = players_online

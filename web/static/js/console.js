@@ -141,6 +141,9 @@ const Console = {
         }
 
         if (msg.type === 'init') {
+          if (this.lastStats && msg.is_installed !== undefined) {
+            this.lastStats.is_installed = msg.is_installed;
+          }
           this.updateStatusUI(msg.status);
           const body = document.getElementById('terminal-content');
           if (body) body.innerHTML = '';
@@ -148,6 +151,9 @@ const Console = {
         } else if (msg.type === 'log') {
           this.appendTerminalLine(msg.data);
         } else if (msg.type === 'status') {
+          if (this.lastStats && msg.is_installed !== undefined) {
+            this.lastStats.is_installed = msg.is_installed;
+          }
           this.updateStatusUI(msg.status);
         } else if (msg.type === 'eula_required') {
           App.openEulaModal();
@@ -295,7 +301,10 @@ const Console = {
 
     if (action === 'stop' || action === 'kill') {
       this.updateStatusUI('STOPPING');
-    } else if (action === 'start' || action === 'restart') {
+    } else if (action === 'start') {
+      const pendingInstall = this.lastStats && this.lastStats.is_installed === false;
+      this.updateStatusUI(pendingInstall ? 'INSTALLING' : 'STARTING');
+    } else if (action === 'restart') {
       this.updateStatusUI('STARTING');
     }
 
@@ -304,6 +313,12 @@ const Console = {
       const data = await res.json();
       if (data.status === 'error' || data.success === false) {
         App.showToast(data.message || this._fmt('t_console_action_error', [action], `Error al ejecutar acción ${action}`), 'danger');
+      } else if (data.status === 'INSTALLING' || data.installing) {
+        this.updateStatusUI('INSTALLING');
+        App.showToast(
+          data.message || this._t('t_console_installing_toast', 'Instalando servidor de Palworld vía SteamCMD (2394010). Se iniciará automáticamente al terminar.'),
+          'info'
+        );
       } else {
         const labels = {
           start: this._t('toast_server_started', 'Servidor iniciado'),
@@ -339,7 +354,19 @@ const Console = {
     } catch (e) {}
   },
 
+  _resolveActiveInstanceId(stats) {
+    if (stats && stats.instance_id) return stats.instance_id;
+    if (this.lastStats && this.lastStats.instance_id) return this.lastStats.instance_id;
+    if (window.PwHub && typeof window.PwHub.getActiveInstance === 'function') {
+      const inst = window.PwHub.getActiveInstance();
+      if (inst && inst.id) return inst.id;
+    }
+    const shell = document.getElementById('app-shell');
+    return (shell && shell.getAttribute('data-active-instance')) || '';
+  },
+
   updateStatusUI(status) {
+    const normStatus = String(status || 'OFFLINE').toUpperCase();
     const pill = document.getElementById('status-pill');
     const text = document.getElementById('status-text');
     const btnStart = document.getElementById('btn-start');
@@ -348,48 +375,54 @@ const Console = {
     const btnKill = document.getElementById('btn-kill');
 
     if (pill) {
-      pill.className = `status-pill ${status.toLowerCase()}`;
+      pill.className = `status-pill ${normStatus.toLowerCase()}`;
     }
     if (text) {
-      text.textContent = status;
+      text.textContent = normStatus;
     }
 
-    const isOffline = status === 'OFFLINE';
-    const isRunning = status === 'RUNNING';
-    const isStarting = status === 'STARTING';
-    const isStopping = status === 'STOPPING';
+    const isInstalling = normStatus === 'INSTALLING';
+    const isError = normStatus === 'ERROR';
+    const isOffline = normStatus === 'OFFLINE' || normStatus === 'STOPPED' || isError;
+    const isRunning = normStatus === 'RUNNING';
+    const isStarting = normStatus === 'STARTING';
+    const isStopping = normStatus === 'STOPPING';
+    const isInstalled = !this.lastStats || this.lastStats.is_installed !== false;
 
     const mobDot = document.getElementById('banner-mob-dot');
     if (mobDot) {
-      mobDot.className = `status-dot ${(status || 'offline').toLowerCase()}`;
+      mobDot.className = `status-dot ${normStatus.toLowerCase()}`;
     }
 
     const topStatus = document.getElementById('top-server-status');
     if (topStatus) {
-      let label = 'Apagado';
-      if (isRunning) label = this._t('banner_status_running', 'En Ejecución');
+      let label = this._t('banner_status_offline', 'Apagado');
+      if (isInstalling) label = this._t('banner_status_installing', 'Instalando...');
+      else if (isRunning) label = this._t('banner_status_running', 'En Ejecución');
       else if (isStarting) label = this._t('banner_status_starting', 'Iniciando...');
       else if (isStopping) label = this._t('banner_status_stopping', 'Deteniendo...');
-      else label = this._t('banner_status_offline', 'Apagado');
+      else if (isError) label = this._t('banner_status_error', 'Error');
+      else if (!isInstalled) label = this._t('banner_pending_install', 'Pendiente de instalación');
       topStatus.textContent = label;
-      topStatus.className = `overview-val status-text-inline ${(status || 'offline').toLowerCase()}`;
+      topStatus.className = `overview-val status-text-inline ${normStatus.toLowerCase()}`;
     }
 
-    if (btnStart) btnStart.disabled = !isOffline;
-    if (btnStop) btnStop.disabled = isOffline || isStopping;
-    if (btnRestart) btnRestart.disabled = isOffline || isStopping;
+    if (btnStart) btnStart.disabled = !isOffline || isInstalling;
+    if (btnStop) btnStop.disabled = isOffline || isStopping || isInstalling;
+    if (btnRestart) btnRestart.disabled = isOffline || isStopping || isInstalling;
     // Botón Kill siempre disponible como mecanismo de emergencia contra bloqueos o procesos huérfanos
     if (btnKill) btnKill.disabled = false;
 
-    if (isStarting || isRunning) {
+    if (isStarting || isRunning || isInstalling) {
       this.hideCrashAlert();
     } else if (isOffline) {
       this.updateTpsUI(null);
       const pidBadge = document.getElementById('stat-pid-badge');
       if (pidBadge) {
-        pidBadge.textContent = 'ID: --';
-        pidBadge.style.color = 'var(--text-muted)';
-        pidBadge.style.borderColor = 'var(--border-color)';
+        const iid = this._resolveActiveInstanceId(this.lastStats);
+        pidBadge.textContent = iid ? `ID: ${iid}` : 'ID: --';
+        pidBadge.style.color = iid ? '#79c0ff' : 'var(--text-muted)';
+        pidBadge.style.borderColor = iid ? 'rgba(56, 139, 253, 0.35)' : 'var(--border-color)';
       }
       const topCpu = document.getElementById('top-server-cpu');
       if (topCpu) topCpu.textContent = '0.0 %';
@@ -456,10 +489,15 @@ const Console = {
     // Server ID / PID Badge
     const pidBadge = document.getElementById('stat-pid-badge');
     if (pidBadge) {
+      const iid = this._resolveActiveInstanceId(stats);
       if (stats.pid) {
-        pidBadge.textContent = `ID: #${stats.pid}`;
+        pidBadge.textContent = `PID: #${stats.pid}`;
         pidBadge.style.color = '#79c0ff';
         pidBadge.style.borderColor = 'rgba(56, 139, 253, 0.4)';
+      } else if (iid) {
+        pidBadge.textContent = `ID: ${iid}`;
+        pidBadge.style.color = '#79c0ff';
+        pidBadge.style.borderColor = 'rgba(56, 139, 253, 0.35)';
       } else {
         pidBadge.textContent = 'ID: --';
         pidBadge.style.color = 'var(--text-muted)';
@@ -482,67 +520,65 @@ const Console = {
     this.lastStats = stats;
     if (topTz) topTz.textContent = stats.timezone || 'America/Guayaquil';
 
-    if (!stats.is_installed) {
-      if (topStatus) {
-        topStatus.textContent = this._t('banner_none_installed', 'Ningún servidor instalado');
-        topStatus.className = 'overview-val status-text-inline offline';
+    const normStatus = String(stats.status || 'OFFLINE').toUpperCase();
+    const isInstalling = normStatus === 'INSTALLING';
+    const isError = normStatus === 'ERROR';
+    const isOnline = normStatus === 'RUNNING';
+    const isStarting = normStatus === 'STARTING';
+    const isStopping = normStatus === 'STOPPING';
+
+    if (topStatus) {
+      let label = this._t('banner_status_offline', 'Apagado');
+      if (isInstalling) label = this._t('banner_status_installing', 'Instalando...');
+      else if (isOnline) label = this._t('banner_status_running', 'En línea');
+      else if (isStarting) label = this._t('banner_status_starting', 'Iniciando...');
+      else if (isStopping) label = this._t('banner_status_stopping', 'Deteniendo...');
+      else if (isError) label = this._t('banner_status_error', 'Error');
+      else if (!stats.is_installed) label = this._t('banner_pending_install', 'Pendiente de instalación');
+      topStatus.textContent = label;
+      topStatus.className = `overview-val status-text-inline ${normStatus.toLowerCase()}`;
+    }
+
+    const activeInst = (window.PwHub && typeof window.PwHub.getActiveInstance === 'function')
+      ? window.PwHub.getActiveInstance()
+      : null;
+    const displayName = stats.server_name || (activeInst && activeInst.name) || 'Palworld Dedicated Server';
+    const displayPort = stats.server_port || (activeInst && activeInst.server_port) || 8211;
+    const displayMaxPlayers = stats.max_players || (activeInst && activeInst.max_players) || 32;
+
+    if (topName) topName.textContent = displayName;
+    if (topStarted) topStarted.textContent = stats.started_at_str || this._t('t_console_not_started', 'No iniciado');
+    if (topUptime) {
+      if (typeof I18n !== 'undefined' && I18n.formatUptime && stats.uptime_seconds !== undefined && stats.uptime_seconds !== null && Number(stats.uptime_seconds) > 0) {
+        topUptime.textContent = I18n.formatUptime(Number(stats.uptime_seconds));
+      } else {
+        topUptime.textContent = stats.uptime_formatted || this._t('t_console_not_started', 'No iniciado');
       }
-      if (topName) topName.textContent = '--';
-      if (topStarted) topStarted.textContent = '--';
-      if (topUptime) topUptime.textContent = '--';
-      if (topCpu) topCpu.textContent = '0 %';
-      if (topMem) topMem.textContent = '0 MB / --';
-      if (topPlayers) topPlayers.textContent = '--';
-      if (topVersion) topVersion.textContent = this._t('t_console_banner_no_install', 'No instalado');
-      if (topMotd) topMotd.textContent = this._t('t_console_banner_no_install', 'No instalado');
-    } else {
-      const isOnline = stats.status === 'RUNNING';
-      const isStarting = stats.status === 'STARTING';
-      const isStopping = stats.status === 'STOPPING';
-      if (topStatus) {
-        let label = 'Apagado';
-        if (isOnline) label = this._t('banner_status_running', 'En línea');
-        else if (isStarting) label = this._t('banner_status_starting', 'Iniciando...');
-        else if (isStopping) label = this._t('banner_status_stopping', 'Deteniendo...');
-        else label = this._t('banner_status_offline', 'Apagado');
-        topStatus.textContent = label;
-        topStatus.className = `overview-val status-text-inline ${stats.status ? stats.status.toLowerCase() : 'offline'}`;
-      }
-      if (topName) topName.textContent = stats.server_name || 'Palworld Dedicated Server';
-      if (topStarted) topStarted.textContent = stats.started_at_str || this._t('t_console_not_started', 'No iniciado');
-      if (topUptime) {
-        if (typeof I18n !== 'undefined' && I18n.formatUptime && stats.uptime_seconds !== undefined && stats.uptime_seconds !== null && Number(stats.uptime_seconds) > 0) {
-          topUptime.textContent = I18n.formatUptime(Number(stats.uptime_seconds));
-        } else {
-          topUptime.textContent = stats.uptime_formatted || this._t('t_console_not_started', 'No iniciado');
-        }
-      }
-      if (topCpu) topCpu.textContent = `${cpuPct.toFixed(1)} %`;
-      if (topMem) {
-        const curGb = (currentMem / 1024).toFixed(1);
-        const maxGb = assignedMem > 0 ? (assignedMem / 1024).toFixed(1) : '2.0';
-        topMem.textContent = `${curGb}GB / ${maxGb}GB`;
-      }
-      if (topPlayers) {
-        topPlayers.textContent = `${stats.online_players || 0}/${stats.max_players || 20}`;
-      }
-      if (topVersion) {
-        const typeLabel = stats.server_type ? (stats.server_type.charAt(0).toUpperCase() + stats.server_type.slice(1)) : this._t('t_console_type_server', 'Servidor');
-        topVersion.textContent = `${typeLabel} ${stats.server_version || ''}`;
-      }
-      if (topMotd) topMotd.textContent = stats.motd || this._t('t_console_motd_default', 'Palworld Dedicated Server');
-      const topCrossplay = document.getElementById('top-server-crossplay');
-      if (topCrossplay) {
-        const rawCp = stats.crossplay_platforms || (stats.ini_settings && stats.ini_settings.CrossplayPlatforms) || '';
-        const rawStr = String(rawCp).toLowerCase();
-        const isEnabled = rawStr.includes('xbox') || rawStr.includes('ps5') || rawStr.includes('mac') || rawStr === 'true' || rawStr === 'activado' || rawStr === 'habilitado' || rawStr.includes('steam / xbox');
-        if (isEnabled) {
-          topCrossplay.textContent = this._t('banner_crossplay_enabled', 'Habilitado');
-          topCrossplay.style.color = '#3fb950';
-        } else {
-          topCrossplay.textContent = this._t('banner_crossplay_disabled', 'Desactivado');
-          topCrossplay.style.color = 'var(--text-dim)';
-        }
+    }
+    if (topCpu) topCpu.textContent = `${cpuPct.toFixed(1)} %`;
+    if (topMem) {
+      const curGb = (currentMem / 1024).toFixed(1);
+      const maxGb = assignedMem > 0 ? (assignedMem / 1024).toFixed(1) : '8.0';
+      topMem.textContent = `${curGb}GB / ${maxGb}GB`;
+    }
+    if (topPlayers) {
+      topPlayers.textContent = `${stats.online_players || 0} / ${displayMaxPlayers}`;
+    }
+    if (topVersion) {
+      topVersion.textContent = `${displayPort} UDP`;
+    }
+    if (topMotd) topMotd.textContent = stats.motd || this._t('t_console_motd_default', 'Palworld Dedicated Server');
+    const topCrossplay = document.getElementById('top-server-crossplay');
+    if (topCrossplay) {
+      const rawCp = stats.crossplay_platforms || (stats.ini_settings && stats.ini_settings.CrossplayPlatforms) || '';
+      const rawStr = String(rawCp).toLowerCase();
+      const isEnabled = rawStr.includes('xbox') || rawStr.includes('ps5') || rawStr.includes('mac') || rawStr === 'true' || rawStr === 'activado' || rawStr === 'habilitado' || rawStr.includes('steam / xbox');
+      if (isEnabled) {
+        topCrossplay.textContent = this._t('banner_crossplay_enabled', 'Habilitado');
+        topCrossplay.style.color = '#3fb950';
+      } else {
+        topCrossplay.textContent = this._t('banner_crossplay_disabled', 'Desactivado');
+        topCrossplay.style.color = 'var(--text-dim)';
       }
     }
 
