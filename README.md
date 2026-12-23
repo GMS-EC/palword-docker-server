@@ -117,9 +117,6 @@ services:
     ports:
       - "8080:8080"        # Panel Web Palworld Server Manager (HTTP)
       - "8211:8211/udp"    # Puerto de Juego Principal Palworld (UDP)
-      - "27015:27015/udp"  # Puerto de Consulta Steam Query (UDP)
-      - "25575:25575/tcp"  # Puerto RCON Consola Remota (TCP)
-      - "8212:8212/tcp"    # Puerto REST API Oficial de Palworld (TCP)
     environment:
       - TZ=America/Guayaquil
       - PANEL_USER=admin
@@ -163,9 +160,6 @@ docker run -d \
   --memory 8g \
   -p 8080:8080 \
   -p 8211:8211/udp \
-  -p 27015:27015/udp \
-  -p 25575:25575/tcp \
-  -p 8212:8212/tcp \
   -v ./data:/app/data \
   -v ./data/server:/home/steam/steamcmd/palworld \
   -v ./data/backups:/home/steam/palworld-backups \
@@ -305,9 +299,6 @@ services:
     ports:
       - "8080:8080"        # Palworld Server Manager Web Panel (HTTP)
       - "8211:8211/udp"    # Palworld Main Game Port (UDP)
-      - "27015:27015/udp"  # Steam Query Port (UDP)
-      - "25575:25575/tcp"  # Remote Console RCON Port (TCP)
-      - "8212:8212/tcp"    # Official Palworld REST API Port (TCP)
     environment:
       - TZ=America/Guayaquil
       - PANEL_USER=admin
@@ -351,9 +342,6 @@ docker run -d \
   --memory 8g \
   -p 8080:8080 \
   -p 8211:8211/udp \
-  -p 27015:27015/udp \
-  -p 25575:25575/tcp \
-  -p 8212:8212/tcp \
   -v ./data:/app/data \
   -v ./data/server:/home/steam/steamcmd/palworld \
   -v ./data/backups:/home/steam/palworld-backups \
