@@ -235,6 +235,14 @@ class TestAuditV2Hardening(unittest.TestCase):
         self.assertEqual(pub["discord"]["webhook_url"], "")
         self.assertTrue(pub["discord"]["has_webhook_url"])
 
+        # Partial auto-save (e.g., toggling event or language) preserves masked secret
+        webhook_manager.save_config({"language": "en", "events": {"server_start": False}})
+        reloaded = webhook_manager.load_config()
+        self.assertEqual(reloaded["discord"]["webhook_url"], ok_url)
+        pub2 = webhook_manager.get_public_config()
+        self.assertEqual(pub2["discord"]["webhook_url"], "")
+        self.assertTrue(pub2["discord"]["has_webhook_url"])
+
         # Playit.gg public_address validation
         c_owner = self._client_as(self.owner_tok)
         r_bad_playit = c_owner.put("/api/instances/inst_a", json={"public_address": "http://bad.host:99999"})

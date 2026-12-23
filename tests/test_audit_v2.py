@@ -87,7 +87,7 @@ class TestAuditV2Endpoints(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_version_login_and_index_rendering(self) -> None:
-        self.assertEqual(get_app_version(), "2.0.0")
+        self.assertEqual(get_app_version(), "2.0.1")
         res_login = self.client.get("/login")
         self.assertEqual(res_login.status_code, 200)
         self.assertIn("logo.svg", res_login.text)

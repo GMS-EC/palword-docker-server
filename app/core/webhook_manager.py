@@ -117,6 +117,10 @@ class WebhookManager:
             validate_telegram_token,
         )
 
+        # Hydrate persisted secrets before merging partial patches
+        if self._get_db_if_ready() is not None:
+            self.load_config()
+
         # Preserve existing secrets when omitted/empty on save
         prev_discord_url = str(self.config.get("discord", {}).get("webhook_url") or "")
         prev_tg_token = str(self.config.get("telegram", {}).get("bot_token") or "")

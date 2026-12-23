@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] - 2026-12-23
+
+### Security
+- **Autenticación y sesiones**: verificación 2FA/TOTP obligatoria en `POST /login` (`403` si la cuenta tiene TOTP activo), bloqueo total de lectura/sobrescritura de `secret_key` en `/api/settings` y `/api/config`, expiración `expires_at` + persistencia en `revoked_tokens` en `user_sessions`, revocación de token anterior en `/api/auth/refresh`, extracción de `Bearer` en logout, rate-limit en `/api/auth/passkeys/login/{options,verify}`, y soporte seguro de `TRUST_PROXY_HEADERS`, `TRUSTED_PROXY_HOPS`, `WEBAUTHN_RP_ID` y `WEBAUTHN_ORIGIN`.
+- **RBAC y aislamiento real entre instancias**: protección contra modificación/cambio de contraseña de cuentas `owner` por no-owners, validación de `instance_id` en la URL para `PUT/DELETE /api/instances/{id}`, rechazo estricto (`400`/`404`) ante `X-Pw-Instance`/`pw_instance` inválido o inexistente sin fallback a la raíz global, aislamiento por instancia en `backups/`, `scope="custom"`, WebSockets `/ws/*`, `/api/diagnostics/system`, `GET /api/system/monitor` y `PalSettingsManager`, y exigencia de permisos en `POST /api/activity/clear`, `start-all`/`stop-all` y `POST /api/tasks/run`.
+- **Archivos, respaldos, SSRF e inyección**: enmascarado de secretos en `/api/webhooks/config` (`has_*` y preservación en auto-guardado/prueba en UI), validación estricta contra SSRF/CRLF en Discord Webhook, SMTP y Telegram (con escape HTML), validación estricta de `PalWorldSettings.ini` (claves, saltos de línea, paréntesis, allowlist y RAW *case-insensitive*) y de direcciones Playit.gg, extracción streaming segura para ZIP/TAR con bloqueo de symlinks/dispositivos/ZipBomb/TarBomb, staging atómico con rollback en restauración de respaldos, aplicación estricta de `DISK_QUOTA_GB` y límite `413` en subida por fragmentos.
+- **Subprocesos, Docker y CI/CD**: sanitización de comandos e identificadores en `PalRconClient`, seguimiento y cancelación limpia de SteamCMD (`start_new_session=True`, `cancel_install()` en `lifespan`, `SKIP_STEAMCMD_UPDATE=1`), `stop_server()` no bloqueante con presupuesto dentro de `stop_grace_period: 30s`, validación de `PUID`/`PGID`/`PANEL_PORT`/`TZ` y permisos `0700`/`0600` en `scripts/init.sh`, `--max-time 5` sin falso positivo en `scripts/healthcheck.sh`, y endurecimiento de `.github/workflows/release.yml` (variables vía `env:` y tags Docker alineados a `tag_created == 'true'`).
+- **Frontend y XSS**: escape JSON (`\u003c`/`\u003e`/`\u0026`) en `index.html`, escape HTML en cola de subida (`files.js`) y tabla de tareas con delegación de eventos (`tasks.js`), manejo correcto de `403` en `console.js` y `app.js`, y CSP endurecida (`object-src 'none'`, `form-action 'self'`).
+
+### Added
+- **Iconos PNG para PWA (iOS/Android)**: generados `apple-touch-icon.png` (`180×180`), `icon-192.png` (`192×192`) e `icon-512.png` (`512×512`) desde `web/static/img/logo.svg`, integrados en `base.html`, `manifest.json` y `sw.js`.
+
+### Removed
+- Eliminada plantilla huérfana `web/templates/tabs/mods.html`, archivo muerto `web/static/js/installer.js` y referencias residuales en `.dockerignore` / `.gitignore`.
+
 ## [2.0.0] - 2026-12-22
 
 ### Added
