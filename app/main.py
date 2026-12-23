@@ -24,7 +24,7 @@ from fastapi import (
     WebSocketDisconnect,
     status,
 )
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -287,6 +287,7 @@ class RbacMiddleware:
         "/logout",
         "/manifest.json",
         "/sw.js",
+        "/favicon.ico",
         "/api/version",
         "/api/auth/status",
         "/api/auth/login",
@@ -733,6 +734,14 @@ def _finish_login_response(request: Request, response: Response, user: Dict[str,
 
 
 # --- Endpoints Públicos ---
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon_ico():
+    ico_path = static_dir / "img" / "favicon.ico"
+    if ico_path.is_file():
+        return FileResponse(str(ico_path), media_type="image/x-icon")
+    return FileResponse(str(static_dir / "img" / "icon-192.png"), media_type="image/png")
+
+
 @app.get("/health")
 async def health_check():
     return {
