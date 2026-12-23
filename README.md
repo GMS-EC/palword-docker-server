@@ -129,6 +129,10 @@ services:
       - TZ=America/Guayaquil
       - PUID=1000
       - PGID=1000
+      - TRUST_PROXY_HEADERS=false
+      - NET_METRICS_MODE=auto
+      - NET_INTERFACE=
+      - UPDATE_ON_START=true
     volumes:
       - ./data:/app/data
       - ./data/server:/home/steam/steamcmd/palworld
@@ -183,6 +187,10 @@ docker run -d \
   -e TZ=America/Guayaquil \
   -e PUID=1000 \
   -e PGID=1000 \
+  -e TRUST_PROXY_HEADERS=false \
+  -e NET_METRICS_MODE=auto \
+  -e NET_INTERFACE= \
+  -e UPDATE_ON_START=true \
   marcusm99/palword-docker-server:latest
 ```
 
@@ -190,19 +198,23 @@ docker run -d \
 
 ### ⚙️ Variables de Entorno
 
-| Variable         |  Valor por Defecto  | Descripción                                                                                                                 |
-| :--------------- | :-----------------: | :-------------------------------------------------------------------------------------------------------------------------- |
-| `PANEL_USER`     |       `admin`       | Nombre de usuario para el inicio de sesión web.                                                                             |
-| `PANEL_PASSWORD` |   `adminpassword`   | Contraseña administrativa del panel web.                                                                                    |
-| `SECRET_KEY`     |      _(auto)_       | Clave de firma HMAC y cifrado SQLite (`enc1$`). Si se deja vacía, se autogenera y persiste en `data/.pw_state/.secret_key`. |
-| `CPU_LIMIT`      |      _(vacío)_      | Límite opcional de vCPU mostrado en métricas (`vacío` o `0` = sin límite).                                                  |
-| `MEM_LIMIT`      |      _(vacío)_      | Límite opcional de RAM, ej. `8g` (`vacío` o `0` = sin límite).                                                              |
-| `DISK_QUOTA_GB`  |      _(vacío)_      | Cuota opcional de disco en GB (`vacío` o `0` = sin límite).                                                                 |
-| `TZ`             | `America/Guayaquil` | Zona horaria del contenedor para fechas de auditoría y tareas Cron.                                                         |
-| `PUID`           |       `1000`        | User ID de Linux con el que se ejecutan SteamCMD y Palworld.                                                                |
-| `PGID`           |       `1000`        | Group ID de Linux con el que se gestionan los archivos en disco.                                                            |
+| Variable              |  Valor por Defecto  | Descripción                                                                                                                 |
+| :-------------------- | :-----------------: | :-------------------------------------------------------------------------------------------------------------------------- |
+| `PANEL_USER`          |       `admin`       | Nombre de usuario para el inicio de sesión web.                                                                             |
+| `PANEL_PASSWORD`      |   `adminpassword`   | Contraseña administrativa del panel web.                                                                                    |
+| `SECRET_KEY`          |      _(auto)_       | Clave de firma HMAC y cifrado SQLite (`enc1$`). Si se deja vacía, se autogenera y persiste en `data/.pw_state/.secret_key`. |
+| `CPU_LIMIT`           |      _(vacío)_      | Límite opcional de vCPU mostrado en métricas (`vacío` o `0` = sin límite).                                                  |
+| `MEM_LIMIT`           |      _(vacío)_      | Límite opcional de RAM, ej. `8g` (`vacío` o `0` = sin límite).                                                              |
+| `DISK_QUOTA_GB`       |      _(vacío)_      | Cuota opcional de disco en GB (`vacío` o `0` = sin límite).                                                                 |
+| `TZ`                  | `America/Guayaquil` | Zona horaria del contenedor para fechas de auditoría y tareas Cron.                                                         |
+| `PUID`                |       `1000`        | User ID de Linux con el que se ejecutan SteamCMD y Palworld.                                                                |
+| `PGID`                |       `1000`        | Group ID de Linux con el que se gestionan los archivos en disco.                                                            |
+| `TRUST_PROXY_HEADERS` |       `false`       | Activa (`true`) si el panel corre detrás de un proxy reverso HTTPS (Nginx, Caddy, Cloudflare) para leer `X-Forwarded-*` / `CF-Connecting-IP` / `X-Real-IP`, marcar cookies `Secure` y validar Passkeys/rate-limit con la IP real. |
+| `NET_METRICS_MODE`    |       `auto`        | Modo de medición de red en el Monitor (`auto`, interfaz de contenedor o tráfico HTTP del panel).                            |
+| `NET_INTERFACE`       |      _(vacío)_      | Interfaz de red específica a monitorear (ej. `eth0`). Vacío = autodetección excluyendo `lo`.                                |
+| `UPDATE_ON_START`     |       `true`        | Si es `true`, `start.sh` verifica actualizaciones con SteamCMD (`2394010`) al iniciar un servidor ya instalado.             |
 
-> El resto de la configuración (juego, RCON/REST, backups, tareas, Discord, MFA, SMTP/Telegram) se gestiona desde el panel web. Flags avanzados (`TRUST_PROXY_HEADERS`, `NET_METRICS_MODE`, `NET_INTERFACE`, `UPDATE_ON_START`, `PW_STATE_DIR`, `PW_DB_PATH`, etc.) solo se usan en despliegues especiales.
+> El resto de la configuración (juego, RCON/REST, backups, tareas, Discord, MFA, SMTP/Telegram) se gestiona desde el panel web. Overrides avanzados opcionales (`TRUSTED_PROXY_HOPS`, `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGIN`, `BACKUPS_PATH`, `PW_STATE_DIR`, `PW_DB_PATH`) solo se usan en despliegues especiales.
 
 ---
 
@@ -329,6 +341,10 @@ services:
       - TZ=America/Guayaquil
       - PUID=1000
       - PGID=1000
+      - TRUST_PROXY_HEADERS=false
+      - NET_METRICS_MODE=auto
+      - NET_INTERFACE=
+      - UPDATE_ON_START=true
     volumes:
       - ./data:/app/data
       - ./data/server:/home/steam/steamcmd/palworld
@@ -383,6 +399,10 @@ docker run -d \
   -e TZ=America/Guayaquil \
   -e PUID=1000 \
   -e PGID=1000 \
+  -e TRUST_PROXY_HEADERS=false \
+  -e NET_METRICS_MODE=auto \
+  -e NET_INTERFACE= \
+  -e UPDATE_ON_START=true \
   marcusm99/palword-docker-server:latest
 ```
 
@@ -390,19 +410,23 @@ docker run -d \
 
 ### ⚙️ Environment Variables
 
-| Variable         |    Default Value    | Description                                                                                                                   |
-| :--------------- | :-----------------: | :---------------------------------------------------------------------------------------------------------------------------- |
-| `PANEL_USER`     |       `admin`       | Administrator username for web login.                                                                                         |
-| `PANEL_PASSWORD` |   `adminpassword`   | Administrator password for web login.                                                                                         |
-| `SECRET_KEY`     |      _(auto)_       | HMAC signing and SQLite encryption key (`enc1$`). Auto-generated and persisted in `data/.pw_state/.secret_key` if left empty. |
-| `CPU_LIMIT`      |      _(empty)_      | Optional vCPU limit shown in metrics (`empty` or `0` = unlimited).                                                            |
-| `MEM_LIMIT`      |      _(empty)_      | Optional RAM limit, e.g. `8g` (`empty` or `0` = unlimited).                                                                   |
-| `DISK_QUOTA_GB`  |      _(empty)_      | Optional disk quota in GB (`empty` or `0` = unlimited).                                                                       |
-| `TZ`             | `America/Guayaquil` | Server timezone for audit timestamps and Cron scheduler.                                                                      |
-| `PUID`           |       `1000`        | Linux user ID for SteamCMD and Palworld execution.                                                                            |
-| `PGID`           |       `1000`        | Linux group ID for file permissions.                                                                                          |
+| Variable              |    Default Value    | Description                                                                                                                   |
+| :-------------------- | :-----------------: | :---------------------------------------------------------------------------------------------------------------------------- |
+| `PANEL_USER`          |       `admin`       | Administrator username for web login.                                                                                         |
+| `PANEL_PASSWORD`      |   `adminpassword`   | Administrator password for web login.                                                                                         |
+| `SECRET_KEY`          |      _(auto)_       | HMAC signing and SQLite encryption key (`enc1$`). Auto-generated and persisted in `data/.pw_state/.secret_key` if left empty. |
+| `CPU_LIMIT`           |      _(empty)_      | Optional vCPU limit shown in metrics (`empty` or `0` = unlimited).                                                            |
+| `MEM_LIMIT`           |      _(empty)_      | Optional RAM limit, e.g. `8g` (`empty` or `0` = unlimited).                                                                   |
+| `DISK_QUOTA_GB`       |      _(empty)_      | Optional disk quota in GB (`empty` or `0` = unlimited).                                                                       |
+| `TZ`                  | `America/Guayaquil` | Server timezone for audit timestamps and Cron scheduler.                                                                      |
+| `PUID`                |       `1000`        | Linux user ID for SteamCMD and Palworld execution.                                                                            |
+| `PGID`                |       `1000`        | Linux group ID for file permissions.                                                                                          |
+| `TRUST_PROXY_HEADERS` |       `false`       | Set to `true` when running behind an HTTPS reverse proxy (Nginx, Caddy, Cloudflare) to trust `X-Forwarded-*` / `CF-Connecting-IP` / `X-Real-IP`, set `Secure` cookies, and handle Passkeys/rate-limiting with the real client IP. |
+| `NET_METRICS_MODE`    |       `auto`        | Network monitoring mode in the Monitor tab (`auto`, container NIC, or panel HTTP traffic).                                    |
+| `NET_INTERFACE`       |      _(empty)_      | Specific network interface to monitor (e.g. `eth0`). Empty = auto-detect excluding `lo`.                                      |
+| `UPDATE_ON_START`     |       `true`        | When `true`, `start.sh` checks for SteamCMD (`2394010`) updates on server start.                                              |
 
-> All other settings (game, RCON/REST, backups, tasks, Discord, MFA, SMTP/Telegram) are configured directly from the web panel. Advanced flags (`TRUST_PROXY_HEADERS`, `NET_METRICS_MODE`, `NET_INTERFACE`, `UPDATE_ON_START`, `PW_STATE_DIR`, `PW_DB_PATH`, etc.) are only needed for special deployments.
+> All other settings (game, RCON/REST, backups, tasks, Discord, MFA, SMTP/Telegram) are configured directly from the web panel. Optional advanced overrides (`TRUSTED_PROXY_HOPS`, `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGIN`, `BACKUPS_PATH`, `PW_STATE_DIR`, `PW_DB_PATH`) are only needed for special deployments.
 
 ---
 
