@@ -1,0 +1,216 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Palworld Docker Server">
+  <defs>
+    <radialGradient id="pwPalBgGrad" cx="48%" cy="34%" r="72%">
+      <stop offset="0%" stop-color="#FFE63B" />
+      <stop offset="56%" stop-color="#FFD000" />
+      <stop offset="100%" stop-color="#F2B400" />
+    </radialGradient>
+
+    <linearGradient id="pwPalBorderGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFF48A" stop-opacity="0.72" />
+      <stop offset="50%" stop-color="#D99B00" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#9E6A00" stop-opacity="0.58" />
+    </linearGradient>
+
+    <linearGradient id="pwPalWhaleBodyGrad" gradientUnits="userSpaceOnUse" x1="160" y1="156" x2="430" y2="352">
+      <stop offset="0%" stop-color="#7EDBFF" />
+      <stop offset="52%" stop-color="#61C7F4" />
+      <stop offset="100%" stop-color="#45ACE0" />
+    </linearGradient>
+
+    <linearGradient id="pwPalBackBandGrad" gradientUnits="userSpaceOnUse" x1="360" y1="152" x2="220" y2="290">
+      <stop offset="0%" stop-color="#6090DB" stop-opacity="0.62" />
+      <stop offset="55%" stop-color="#5381CB" stop-opacity="0.56" />
+      <stop offset="100%" stop-color="#4169B0" stop-opacity="0.52" />
+    </linearGradient>
+
+    <linearGradient id="pwPalBellyGrad" gradientUnits="userSpaceOnUse" x1="256" y1="266" x2="256" y2="372">
+      <stop offset="0%" stop-color="#FFF9E0" />
+      <stop offset="100%" stop-color="#F5E5B3" />
+    </linearGradient>
+
+    <radialGradient id="pwPalGlossGrad" cx="50%" cy="46%" r="54%">
+      <stop offset="0%" stop-color="#E4F9FF" stop-opacity="0.58" />
+      <stop offset="68%" stop-color="#BCEEFF" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#A8EAFF" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="pwPalSeaGrad" gradientUnits="userSpaceOnUse" x1="0" y1="340" x2="0" y2="512">
+      <stop offset="0%" stop-color="#2D4A92" />
+      <stop offset="48%" stop-color="#213873" />
+      <stop offset="100%" stop-color="#14234A" />
+    </linearGradient>
+
+    <linearGradient id="pwPalSeaFoamGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#6CD4FF" />
+      <stop offset="50%" stop-color="#C4F2FF" />
+      <stop offset="100%" stop-color="#6CD4FF" />
+    </linearGradient>
+
+    <clipPath id="pwPalClipSquircle">
+      <rect x="2" y="2" width="508" height="508" rx="112" />
+    </clipPath>
+
+    <clipPath id="pwPalClipWhale">
+      <path d="M 130 224 L 322 224 C 330 190, 354 156, 394 156 C 440 156, 468 190, 466 234 C 465 262, 444 276, 412 276 C 424 282, 432 292, 426 306 C 412 338, 358 368, 268 370 C 188 372, 124 342, 98 286 C 84 256, 78 232, 62 222 C 44 214, 30 202, 34 186 C 38 168, 66 168, 78 192 C 88 168, 110 166, 116 184 C 122 198, 106 210, 108 220 C 109 224, 118 224, 130 224 Z" />
+    </clipPath>
+
+    <clipPath id="pwPalClipBelly">
+      <path d="M 380 262 C 362 288, 330 306, 272 310 C 202 314, 146 312, 92 292 L 92 386 L 456 386 L 456 276 L 412 276 C 402 276, 392 271, 380 262 Z" />
+    </clipPath>
+
+    <clipPath id="pwPalClipMouth">
+      <path d="M 380 262 C 392 271, 402 276, 412 276 C 424 282, 432 292, 426 306 C 407 308, 390 291, 380 262 Z" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#pwPalClipSquircle)">
+    <rect x="0" y="0" width="512" height="512" fill="url(#pwPalBgGrad)" />
+
+    <g id="pw-drop-shadow" transform="translate(-10 10)" fill="#DB9800" opacity="0.52">
+      <path d="M 130 224 L 322 224 C 330 190, 354 156, 394 156 C 440 156, 468 190, 466 234 C 465 262, 444 276, 412 276 C 424 282, 432 292, 426 306 C 412 338, 358 368, 268 370 C 188 372, 124 342, 98 286 C 84 256, 78 232, 62 222 C 44 214, 30 202, 34 186 C 38 168, 66 168, 78 192 C 88 168, 110 166, 116 184 C 122 198, 106 210, 108 220 C 109 224, 118 224, 130 224 Z" />
+      <rect x="134.4" y="179.4" width="41.2" height="39.2" rx="7.5" />
+      <rect x="178.4" y="179.4" width="41.2" height="39.2" rx="7.5" />
+      <rect x="222.4" y="179.4" width="41.2" height="39.2" rx="7.5" />
+      <rect x="266.4" y="179.4" width="41.2" height="39.2" rx="7.5" />
+      <rect x="134.4" y="137.4" width="41.2" height="39.2" rx="7.5" />
+      <rect x="178.4" y="137.4" width="41.2" height="39.2" rx="7.5" />
+      <rect x="222.4" y="137.4" width="41.2" height="39.2" rx="7.5" />
+      <rect x="178.4" y="95.4" width="41.2" height="39.2" rx="7.5" />
+    </g>
+
+    <g id="pw-containers" stroke="#0B101A" stroke-width="3.2" stroke-linejoin="round">
+      <g id="c-r1-0">
+        <rect x="136" y="181" width="38" height="36" rx="6" fill="#FFF3C4" />
+        <rect x="141" y="185" width="28" height="6" rx="3" fill="#FFFFFF" opacity="0.52" stroke="none" />
+        <g stroke="#CBB57C" stroke-width="3" stroke-linecap="round">
+          <line x1="147" y1="194" x2="147" y2="210" />
+          <line x1="155" y1="194" x2="155" y2="210" />
+          <line x1="163" y1="194" x2="163" y2="210" />
+        </g>
+      </g>
+      <g id="c-r1-1">
+        <rect x="180" y="181" width="38" height="36" rx="6" fill="#5BC8F7" />
+        <rect x="185" y="185" width="28" height="6" rx="3" fill="#DFF7FF" opacity="0.48" stroke="none" />
+        <g stroke="#2B86B8" stroke-width="3" stroke-linecap="round">
+          <line x1="191" y1="194" x2="191" y2="210" />
+          <line x1="199" y1="194" x2="199" y2="210" />
+          <line x1="207" y1="194" x2="207" y2="210" />
+        </g>
+      </g>
+      <g id="c-r1-2">
+        <rect x="224" y="181" width="38" height="36" rx="6" fill="#F28B7D" />
+        <rect x="229" y="185" width="28" height="6" rx="3" fill="#FFE4DF" opacity="0.44" stroke="none" />
+        <g stroke="#BA564A" stroke-width="3" stroke-linecap="round">
+          <line x1="235" y1="194" x2="235" y2="210" />
+          <line x1="243" y1="194" x2="243" y2="210" />
+          <line x1="251" y1="194" x2="251" y2="210" />
+        </g>
+      </g>
+      <g id="c-r1-3">
+        <rect x="268" y="181" width="38" height="36" rx="6" fill="#5D89D1" />
+        <rect x="273" y="185" width="28" height="6" rx="3" fill="#D4E4FF" opacity="0.38" stroke="none" />
+        <g stroke="#365896" stroke-width="3" stroke-linecap="round">
+          <line x1="279" y1="194" x2="279" y2="210" />
+          <line x1="287" y1="194" x2="287" y2="210" />
+          <line x1="295" y1="194" x2="295" y2="210" />
+        </g>
+      </g>
+
+      <g id="c-r2-0">
+        <rect x="136" y="139" width="38" height="36" rx="6" fill="#324F96" />
+        <rect x="141" y="143" width="28" height="6" rx="3" fill="#9BB8FF" opacity="0.34" stroke="none" />
+        <g stroke="#1C2E5E" stroke-width="3" stroke-linecap="round">
+          <line x1="147" y1="152" x2="147" y2="168" />
+          <line x1="155" y1="152" x2="155" y2="168" />
+          <line x1="163" y1="152" x2="163" y2="168" />
+        </g>
+      </g>
+      <g id="c-r2-1">
+        <rect x="180" y="139" width="38" height="36" rx="6" fill="#5ED6A3" />
+        <rect x="185" y="143" width="28" height="6" rx="3" fill="#DCFFF0" opacity="0.44" stroke="none" />
+        <g stroke="#299268" stroke-width="3" stroke-linecap="round">
+          <line x1="191" y1="152" x2="191" y2="168" />
+          <line x1="199" y1="152" x2="199" y2="168" />
+          <line x1="207" y1="152" x2="207" y2="168" />
+        </g>
+      </g>
+      <g id="c-r2-2">
+        <rect x="224" y="139" width="38" height="36" rx="6" fill="#FFA938" />
+        <rect x="229" y="143" width="28" height="6" rx="3" fill="#FFE8C2" opacity="0.46" stroke="none" />
+        <g stroke="#C66D0E" stroke-width="3" stroke-linecap="round">
+          <line x1="235" y1="152" x2="235" y2="168" />
+          <line x1="243" y1="152" x2="243" y2="168" />
+          <line x1="251" y1="152" x2="251" y2="168" />
+        </g>
+      </g>
+
+      <g id="c-r3-1">
+        <rect x="180" y="97" width="38" height="36" rx="6" fill="#FF6B5B" />
+        <rect x="185" y="101" width="28" height="6" rx="3" fill="#FFDCD8" opacity="0.46" stroke="none" />
+        <g stroke="#BF3528" stroke-width="3" stroke-linecap="round">
+          <line x1="191" y1="110" x2="191" y2="126" />
+          <line x1="199" y1="110" x2="199" y2="126" />
+          <line x1="207" y1="110" x2="207" y2="126" />
+        </g>
+      </g>
+    </g>
+
+    <g id="pw-whale-body">
+      <g clip-path="url(#pwPalClipWhale)">
+        <rect x="26" y="148" width="450" height="232" fill="url(#pwPalWhaleBodyGrad)" />
+
+        <path d="M 24 148 L 406 148 L 406 155 C 372 161, 349 185, 340 224 C 334 240, 310 245, 268 245 C 224 245, 174 238, 146 256 C 130 266, 134 294, 154 326 L 60 364 L 24 270 Z" fill="url(#pwPalBackBandGrad)" />
+        <path d="M 24 148 L 128 148 L 128 220 C 128 242, 140 256, 134 274 C 129 288, 132 300, 146 322 L 154 366 L 68 372 L 24 270 Z" fill="#2A4385" />
+        <ellipse cx="188" cy="268" rx="22" ry="14" transform="rotate(-12 188 268)" fill="#2A4385" />
+
+        <path d="M 380 262 C 362 288, 330 306, 272 310 C 202 314, 146 312, 92 292 L 92 386 L 456 386 L 456 276 L 412 276 C 402 276, 392 271, 380 262 Z" fill="url(#pwPalBellyGrad)" />
+        <g clip-path="url(#pwPalClipBelly)">
+          <path d="M 380 262 C 390 291, 407 308, 426 306 L 436 322 C 402 326, 366 304, 380 262 Z" fill="#E6C6BA" opacity="0.82" />
+        </g>
+
+        <ellipse cx="406" cy="197" rx="32" ry="19.5" transform="rotate(22 406 197)" fill="url(#pwPalGlossGrad)" />
+        <ellipse cx="402" cy="193" rx="16.5" ry="9" transform="rotate(22 402 193)" fill="#EFFCFF" opacity="0.42" />
+
+        <g clip-path="url(#pwPalClipMouth)">
+          <rect x="376" y="258" width="60" height="56" fill="#9E5751" />
+          <ellipse cx="412" cy="299" rx="22" ry="13" transform="rotate(-12 412 299)" fill="#F39887" />
+        </g>
+        <path d="M 380 262 C 392 271, 402 276, 412 276" fill="none" stroke="#0B101A" stroke-width="3.2" stroke-linecap="round" />
+        <path d="M 380 262 C 390 291, 407 308, 426 306" fill="none" stroke="#0B101A" stroke-width="3" stroke-linecap="round" />
+
+        <circle cx="360" cy="232" r="10.5" fill="#0B101A" />
+        <circle cx="363.5" cy="228.5" r="2.6" fill="#FFFFFF" opacity="0.85" />
+      </g>
+
+      <path d="M 130 224 L 322 224 C 330 190, 354 156, 394 156 C 440 156, 468 190, 466 234 C 465 262, 444 276, 412 276 C 424 282, 432 292, 426 306 C 412 338, 358 368, 268 370 C 188 372, 124 342, 98 286 C 84 256, 78 232, 62 222 C 44 214, 30 202, 34 186 C 38 168, 66 168, 78 192 C 88 168, 110 166, 116 184 C 122 198, 106 210, 108 220 C 109 224, 118 224, 130 224 Z" fill="none" stroke="#0B101A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+
+      <g id="pw-whale-fin">
+        <path d="M 278 308 C 254 312, 234 328, 226 346 C 248 348, 272 340, 286 322 Z" fill="#5AC3F2" stroke="#0B101A" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M 272 316 C 256 320, 242 330, 236 340" fill="none" stroke="#A8E8FF" stroke-width="2.8" stroke-linecap="round" opacity="0.72" />
+      </g>
+    </g>
+
+    <g id="pw-sea">
+      <path d="M -10 354 Q 64 336, 138 354 T 286 352 T 434 352 T 522 346 L 522 522 L -10 522 Z" fill="url(#pwPalSeaGrad)" />
+      <path d="M -10 354 Q 64 336, 138 354 T 286 352 T 434 352 T 522 346" fill="none" stroke="url(#pwPalSeaFoamGrad)" stroke-width="5.5" stroke-linecap="round" opacity="0.92" />
+      <path d="M -10 354 Q 64 336, 138 354 T 286 352 T 434 352 T 522 346" fill="none" stroke="#0B101A" stroke-width="4" stroke-linecap="round" opacity="0.88" transform="translate(0 -2.2)" />
+      <path d="M -10 354 Q 64 336, 138 354 T 286 352 T 434 352 T 522 346" fill="none" stroke="#AEEBFF" stroke-width="3" stroke-linecap="round" opacity="0.88" transform="translate(0 2.5)" />
+    </g>
+
+    <g id="pw-wordmark">
+      <text x="256" y="434" text-anchor="middle" fill="#0B1633" opacity="0.58" font-family="&#39;Palatino Linotype&#39;, &#39;Book Antiqua&#39;, Georgia, &#39;Times New Roman&#39;, serif" font-size="47" font-weight="700" letter-spacing="4.2" transform="translate(0 3)">PALWORLD</text>
+      <text x="256" y="434" text-anchor="middle" fill="#FFFFFF" stroke="#101E42" stroke-width="1.6" font-family="&#39;Palatino Linotype&#39;, &#39;Book Antiqua&#39;, Georgia, &#39;Times New Roman&#39;, serif" font-size="47" font-weight="700" letter-spacing="4.2">PALWORLD</text>
+
+      <g fill="none" stroke="#E2F4FF" stroke-width="2" opacity="0.86">
+        <line x1="94" y1="452" x2="242" y2="452" />
+        <line x1="270" y1="452" x2="418" y2="452" />
+      </g>
+      <polygon points="256,445 263,452 256,459 249,452" fill="#FFD426" stroke="#E2F4FF" stroke-width="1.6" />
+
+      <text x="256" y="484" text-anchor="middle" fill="#9BDFFF" font-family="&#39;Segoe UI&#39;, &#39;Inter&#39;, &#39;Helvetica Neue&#39;, Arial, sans-serif" font-size="16.5" font-weight="700" letter-spacing="5">DOCKER SERVER</text>
+    </g>
+  </g>
+
+  <rect x="5" y="5" width="502" height="502" rx="109" fill="none" stroke="url(#pwPalBorderGrad)" stroke-width="4.5" />
+</svg>

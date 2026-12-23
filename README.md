@@ -1,7 +1,7 @@
 <table>
   <tr>
     <td width="140" align="center" valign="middle">
-      <img src="web/static/img/logo.png" alt="Palworld Server Manager Logo" width="120" style="border-radius: 14px;" />
+      <img src="web/static/img/logo.svg" alt="Palworld Server Manager Logo" width="120" style="border-radius: 14px;" />
     </td>
     <td valign="middle">
       <h2>🎮 Palworld Dedicated Server & Web Manager in Docker</h2>
@@ -35,7 +35,7 @@ En un juego exigente como **Palworld**, desarrollado en Unreal Engine 5 donde el
 **Palworld Server Manager fue diseñado bajo una filosofía intencionalmente distinta: 1 Contenedor = 1 Servidor Dedicado.**
 
 Al enfocarse exclusivamente en mantener y optimizar **una única instancia de servidor por contenedor**:
-* **Cero bases de datos externas**: Todas las opciones, usuarios, tareas y webhooks se gestionan limpiamente en archivos JSON locales de alta velocidad.
+* **Cero bases de datos externas**: Todo el estado, usuarios RBAC, sesiones, tareas y webhooks se persisten localmente en **SQLite WAL** (`data/.pw_state/palworldmanager.db`) con secretos cifrados (`enc1$`).
 * **Sin intermediarios pesados**: El panel corre en un único proceso asíncrono en Python con FastAPI y Uvicorn.
 * **Aprovechamiento máximo del hardware**: El panel web consume únicamente entre **~50 y 75 MB de RAM en reposo** y **~0 % de CPU**, dejando prácticamente el **99 % de la memoria física disponible directamente para el motor de Palworld, tus Pals y tus jugadores.**
 * **Ejecución 100% nativa en Linux**: El binario oficial (`PalServer.sh` / `PalServer-Linux-Test`) corre directamente en Linux de 64 bits mediante SteamCMD oficial, sin capas de emulación como Wine o Proton.
@@ -79,9 +79,11 @@ Al enfocarse exclusivamente en mantener y optimizar **una única instancia de se
   * Navegación completa en el directorio del servidor con protección contra *Path Traversal*.
   * Editor de texto integrado con guardado rápido (<kbd>Ctrl+S</kbd>).
   * Subida, descarga, creación, renombrado y compresión/descompresión de archivos ZIP.
-* 🔒 **Seguridad y Control de Acceso**:
-  * Autenticación mediante credenciales de administrador y cookies seguras con firma HMAC.
+* 🔒 **Seguridad, MFA y Control de Acceso (RBAC)**:
+  * Autenticación con cookies firmadas HMAC, **RBAC multiusuario** (roles y alcances por instancia), **MFA (TOTP / Passkeys WebAuthn)** y alertas por correo/Telegram.
   * **Protección contra fuerza bruta**: Bloqueo temporal automático tras 5 intentos fallidos de inicio de sesión.
+* 📊 **Monitor de Red y Rendimiento**:
+  * Pestañas dedicadas de **Instancias**, **Monitor** (CPU/RAM/disco con cuota y métricas de red configurables vía `NET_METRICS_MODE` / `NET_INTERFACE`), **Notificaciones** y **Usuarios**.
 * 🌐 **Bilingüe (Español / Inglés)**: Conmutación de idioma en caliente sin recargar la página.
 
 ---
@@ -123,9 +125,9 @@ services:
       - PANEL_USER=admin
       - PANEL_PASSWORD=MiContraseñaSegura123
     volumes:
-      - ./steamcmd/palworld:/home/steam/steamcmd/palworld
-      - ./palworld-backups:/home/steam/palworld-backups
       - ./data:/app/data
+      - ./data/server:/home/steam/steamcmd/palworld
+      - ${BACKUPS_PATH:-./data/backups}:/home/steam/palworld-backups
 ```
 
 Luego inicia el contenedor:
@@ -164,9 +166,9 @@ docker run -d \
   -p 27015:27015/udp \
   -p 25575:25575/tcp \
   -p 8212:8212/tcp \
-  -v ./steamcmd/palworld:/home/steam/steamcmd/palworld \
-  -v ./palworld-backups:/home/steam/palworld-backups \
   -v ./data:/app/data \
+  -v ./data/server:/home/steam/steamcmd/palworld \
+  -v ./data/backups:/home/steam/palworld-backups \
   -e TZ=America/Guayaquil \
   -e PANEL_USER=admin \
   -e PANEL_PASSWORD=MiContraseñaSegura123 \
@@ -179,22 +181,25 @@ docker run -d \
 
 | Variable | Valor por Defecto | Descripción |
 | :--- | :---: | :--- |
-| `PANEL_PORT` | `8080` | Puerto HTTP donde se sirve el panel web administrativo. |
 | `PANEL_USER` | `admin` | Nombre de usuario para el inicio de sesión web. |
 | `PANEL_PASSWORD` | `adminpassword` | Contraseña administrativa del panel web. |
+| `SECRET_KEY` | *(auto)* | Clave de firma HMAC y cifrado SQLite (`enc1$`). Si se deja vacía, se autogenera y persiste en `data/.pw_state/.secret_key`. |
+| `CPU_LIMIT` | *(vacío)* | Límite opcional de vCPU mostrado en métricas. |
+| `MEM_LIMIT` | *(vacío)* | Límite opcional de RAM (ej. `8g`). |
+| `DISK_QUOTA_GB` | *(vacío)* | Cuota opcional de disco en GB. |
 | `TZ` | `America/Guayaquil` | Zona horaria del contenedor para fechas de auditoría y tareas Cron. |
 | `PUID` | `1000` | User ID de Linux con el que se ejecutan SteamCMD y Palworld. |
 | `PGID` | `1000` | Group ID de Linux con el que se gestionan los archivos en disco. |
-| `PALWORLD_DATA_DIR` | `/home/steam/steamcmd/palworld` | Ruta interna de instalación del servidor y partidas guardadas. |
-| `BACKUP_DIR` | `/home/steam/palworld-backups` | Carpeta interna donde se almacenan las copias de seguridad `.tar.gz`. |
+
+> El resto de la configuración (juego, RCON/REST, backups, tareas, Discord, MFA, SMTP/Telegram) se gestiona desde el panel web. Flags avanzados (`TRUST_PROXY_HEADERS`, `NET_METRICS_MODE`, `NET_INTERFACE`, `UPDATE_ON_START`, `PW_STATE_DIR`, `PW_DB_PATH`, etc.) solo se usan en despliegues especiales.
 
 ---
 
 ### 📂 Volúmenes Persistentes
 
-* **`./steamcmd/palworld`** (`/home/steam/steamcmd/palworld`): Contiene los binarios descargados por SteamCMD, el archivo de configuración `PalWorldSettings.ini` y el directorio de partidas guardadas `Pal/Saved/SaveGames`.
-* **`./palworld-backups`** (`/home/steam/palworld-backups`): Carpeta donde se almacenan los archivos `.tar.gz` de las copias de seguridad manuales y automáticas.
-* **`./data`** (`/app/data`): Carpeta de datos del panel web (usuarios, sesiones activas, tareas programadas, historial de domadores y webhooks).
+* **`./data`** (`/app/data`): Persiste **`data/.pw_state/`** (`palworldmanager.db` en SQLite WAL y `.secret_key`) para conservar sesiones, usuarios RBAC, tareas y secretos cifrados al recrear el contenedor.
+* **`./data/server`** (`/home/steam/steamcmd/palworld`): Contiene los binarios descargados por SteamCMD, el archivo de configuración `PalWorldSettings.ini` y el directorio de partidas guardadas `Pal/Saved/SaveGames`.
+* **`./data/backups`** (`/home/steam/palworld-backups`, configurable con `BACKUPS_PATH` en `.env`): Carpeta donde se almacenan los archivos `.tar.gz` de las copias de seguridad manuales y automáticas.
 
 ---
 
@@ -218,7 +223,7 @@ In a resource-intensive game like **Palworld**, powered by Unreal Engine 5 where
 **Palworld Server Manager was deliberately built under a different philosophy: 1 Container = 1 Dedicated Server.**
 
 By focusing strictly on hosting, maintaining, and optimizing **a single server instance per container**:
-* **Zero external database dependencies**: All settings, tasks, and audit logs are managed cleanly via fast, local JSON files.
+* **Zero external database dependencies**: All state, RBAC users, sessions, tasks, and webhooks are persisted locally in **SQLite WAL** (`data/.pw_state/palworldmanager.db`) with encrypted secrets (`enc1$`).
 * **No bloated middleware**: Runs as a single asynchronous Python process powered by FastAPI and Uvicorn.
 * **Maximum hardware efficiency**: Consumes only **~50 to 75 MB of RAM at idle** and **~0% CPU**, leaving more than **99% of your physical host memory directly available for Palworld, your Pals, and your community.**
 * **100% Native Linux Execution**: Uses official SteamCMD to run native 64-bit Linux binaries (`PalServer.sh` / `PalServer-Linux-Test`) without emulated layers like Wine or Proton.
@@ -262,9 +267,11 @@ By focusing strictly on hosting, maintaining, and optimizing **a single server i
   * File tree restricted to container data volumes with path-traversal safeguards.
   * Integrated text editor with fast save shortcut (<kbd>Ctrl+S</kbd>).
   * Upload, download, create, rename, duplicate, zip, and unzip capabilities.
-* 🔒 **Security & Access Control**:
-  * Session-based login with bcrypt hashing and HMAC cryptographic signing.
+* 🔒 **Security, MFA & Access Control (RBAC)**:
+  * Session-based login with bcrypt hashing, HMAC signing, **multi-user RBAC** (roles and instance scopes), **MFA (TOTP / WebAuthn Passkeys)**, and SMTP/Telegram security alerts.
   * **Brute-force protection**: Automatic IP lockout after 5 consecutive failed attempts.
+* 📊 **Network & Performance Monitor**:
+  * Dedicated tabs for **Instances**, **Monitor** (CPU/RAM/disk quota and network metrics configurable via `NET_METRICS_MODE` / `NET_INTERFACE`), **Notifications**, and **Users**.
 * 🌐 **Bilingual (English / Spanish)**: Instant language switching without reloading the page.
 
 ---
@@ -306,9 +313,9 @@ services:
       - PANEL_USER=admin
       - PANEL_PASSWORD=MySecurePassword123
     volumes:
-      - ./steamcmd/palworld:/home/steam/steamcmd/palworld
-      - ./palworld-backups:/home/steam/palworld-backups
       - ./data:/app/data
+      - ./data/server:/home/steam/steamcmd/palworld
+      - ${BACKUPS_PATH:-./data/backups}:/home/steam/palworld-backups
 ```
 
 Then launch the container:
@@ -347,9 +354,9 @@ docker run -d \
   -p 27015:27015/udp \
   -p 25575:25575/tcp \
   -p 8212:8212/tcp \
-  -v ./steamcmd/palworld:/home/steam/steamcmd/palworld \
-  -v ./palworld-backups:/home/steam/palworld-backups \
   -v ./data:/app/data \
+  -v ./data/server:/home/steam/steamcmd/palworld \
+  -v ./data/backups:/home/steam/palworld-backups \
   -e TZ=America/Guayaquil \
   -e PANEL_USER=admin \
   -e PANEL_PASSWORD=MySecurePassword123 \
@@ -362,22 +369,25 @@ docker run -d \
 
 | Variable | Default Value | Description |
 | :--- | :---: | :--- |
-| `PANEL_PORT` | `8080` | Web panel port. |
 | `PANEL_USER` | `admin` | Administrator username for web login. |
 | `PANEL_PASSWORD` | `adminpassword` | Administrator password for web login. |
+| `SECRET_KEY` | *(auto)* | HMAC signing and SQLite encryption key (`enc1$`). Auto-generated and persisted in `data/.pw_state/.secret_key` if left empty. |
+| `CPU_LIMIT` | *(empty)* | Optional vCPU limit shown in metrics. |
+| `MEM_LIMIT` | *(empty)* | Optional RAM limit (e.g. `8g`). |
+| `DISK_QUOTA_GB` | *(empty)* | Optional disk quota in GB. |
 | `TZ` | `America/Guayaquil` | Server timezone for audit timestamps and Cron scheduler. |
 | `PUID` | `1000` | Linux user ID for SteamCMD and Palworld execution. |
 | `PGID` | `1000` | Linux group ID for file permissions. |
-| `PALWORLD_DATA_DIR` | `/home/steam/steamcmd/palworld` | Internal container path for game binaries and saved worlds. |
-| `BACKUP_DIR` | `/home/steam/palworld-backups` | Internal container path for compressed `.tar.gz` backup archives. |
+
+> All other settings (game, RCON/REST, backups, tasks, Discord, MFA, SMTP/Telegram) are configured directly from the web panel. Advanced flags (`TRUST_PROXY_HEADERS`, `NET_METRICS_MODE`, `NET_INTERFACE`, `UPDATE_ON_START`, `PW_STATE_DIR`, `PW_DB_PATH`, etc.) are only needed for special deployments.
 
 ---
 
 ### 📂 Persistent Storage Volumes
 
-* **`./steamcmd/palworld`** (`/home/steam/steamcmd/palworld`): Stores downloaded SteamCMD binaries, `PalWorldSettings.ini` configuration, and saved worlds in `Pal/Saved/SaveGames`.
-* **`./palworld-backups`** (`/home/steam/palworld-backups`): Isolated directory where `.tar.gz` backups are saved.
-* **`./data`** (`/app/data`): Internal web panel state (users, sessions, scheduled tasks, tamer connection logs, and webhooks).
+* **`./data`** (`/app/data`): Persists **`data/.pw_state/`** (`palworldmanager.db` SQLite WAL database and `.secret_key`) across container recreations.
+* **`./data/server`** (`/home/steam/steamcmd/palworld`): Stores downloaded SteamCMD binaries, `PalWorldSettings.ini` configuration, and saved worlds in `Pal/Saved/SaveGames`.
+* **`./data/backups`** (`/home/steam/palworld-backups`, overridable via `BACKUPS_PATH` in `.env`): Directory where `.tar.gz` backups are saved.
 
 ---
 

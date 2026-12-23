@@ -1,530 +1,394 @@
-// Dockraft Backups Management Script
-const Backups = {
-  backupsList: [],
-  isLoading: false,
-  selectedScope: 'full',
-  configScope: 'full',
-  configTargets: [],
-  availableTargets: null,
+// Palworld Server Manager: Módulo de Respaldos (estilo ARK + política sincronizada)
+(function (global) {
+  "use strict";
 
-  _t(key, fallback) {
-    if (typeof I18n !== 'undefined' && I18n.t) return I18n.t(key, fallback);
-    return (fallback !== undefined ? fallback : key);
-  },
+  let lastPolicy = null;
+  let lastBackups = null;
 
-  _tf(key, args, fallback) {
-    if (typeof I18n !== 'undefined' && I18n.fmt) return I18n.fmt(key, args || [], fallback);
-    let text = (fallback !== undefined ? fallback : key);
-    (args || []).forEach((value, i) => {
-      text = String(text).split(`{${i}}`).join(value);
-    });
+  function esc(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function t(key, vars, fallback) {
+    let text = fallback !== undefined ? fallback : key;
+    if (global.I18n && typeof global.I18n.t === "function") {
+      const val = global.I18n.t(key, text);
+      if (val && val !== key) text = val;
+    }
+    if (vars && typeof vars === "object") {
+      Object.keys(vars).forEach((k) => {
+        text = text.replace(new RegExp("\\{" + k + "\\}", "g"), String(vars[k]));
+      });
+    }
     return text;
-  },
+  }
 
-  init() {
-    if (this._initialized) return;
-    this._initialized = true;
-    window.addEventListener('dockraft:language_changed', () => {
-      if (typeof App !== 'undefined' && App.activeTab === 'backups') {
-        this.loadBackups();
-      }
-    });
-  },
+  function notify(message, type) {
+    const mapped = type === "error" ? "danger" : (type || "info");
+    if (global.App && typeof global.App.showToast === "function") {
+      global.App.showToast(message, mapped);
+    }
+  }
 
-  async loadBackups() {
-    await Promise.all([
-      this.fetchBackupsList(),
-      this.fetchBackupConfig()
-    ]);
-  },
+  function getEl(id) {
+    return typeof document !== "undefined" ? document.getElementById(id) : null;
+  }
 
-  async fetchBackupsList() {
-    const tableBody = document.getElementById('backups-table-body');
-    const emptyState = document.getElementById('backups-empty-state');
-    const totalCountEl = document.getElementById('backups-total-count');
-    const totalSizeEl = document.getElementById('backups-total-size');
+  function getVal(id, fallback) {
+    const el = getEl(id);
+    return el ? el.value : (fallback !== undefined ? fallback : "");
+  }
 
-    if (!tableBody) return;
+  function setVal(id, val) {
+    const el = getEl(id);
+    if (el) el.value = val;
+  }
 
+  function askConfirm(options) {
+    if (global.PwUtils && typeof global.PwUtils.askConfirm === "function") {
+      return global.PwUtils.askConfirm(options);
+    }
+    if (global.App && typeof global.App.confirm === "function") {
+      return global.App.confirm(options);
+    }
+    return Promise.resolve(global.confirm((options && options.message) || "¿Confirmar?"));
+  }
+
+  function askPrompt(options) {
+    if (global.App && typeof global.App.prompt === "function") {
+      return global.App.prompt(options);
+    }
+    const res = global.prompt((options && options.message) || "Valor:", "");
+    return Promise.resolve(res);
+  }
+
+  function formatApiError(data, fallback) {
+    if (!data) return fallback;
+    if (typeof data.detail === "string" && data.detail.trim()) return data.detail;
+    if (typeof data.message === "string" && data.message.trim()) return data.message;
+    if (typeof data.error === "string" && data.error.trim()) return data.error;
+    return fallback;
+  }
+
+  function validateStrictInt(rawValue, min, max, label) {
+    const s = String(rawValue == null ? "" : rawValue).trim();
+    if (!/^\d+$/.test(s)) {
+      return { ok: false, error: `${label}: debe ser un número entero entre ${min} y ${max}.` };
+    }
+    const n = parseInt(s, 10);
+    if (n < min || n > max) {
+      return { ok: false, error: `${label}: debe estar entre ${min} y ${max}.` };
+    }
+    return { ok: true, value: n };
+  }
+
+  function validateCommand(rawValue, label) {
+    const s = String(rawValue == null ? "" : rawValue).trim();
+    if (s.length > 512) {
+      return { ok: false, error: `${label}: excede el máximo de 512 caracteres.` };
+    }
+    if (/[\r\n\x00]/.test(s)) {
+      return { ok: false, error: `${label}: no puede contener saltos de línea ni caracteres de control.` };
+    }
+    return { ok: true, value: s };
+  }
+
+  function showPolicyError(msg) {
+    const errEl = getEl("backup-policy-error");
+    if (!errEl) return;
+    const text = msg ? String(msg) : "";
+    errEl.textContent = text;
+    errEl.style.display = text ? "block" : "none";
+  }
+
+  function renderBackupPolicy(policy) {
+    const p = policy && typeof policy === "object" ? policy : {};
+    lastPolicy = p;
+    const maxCnt = p.backup_max_count !== undefined
+      ? p.backup_max_count
+      : (p.retention_count !== undefined ? p.retention_count : 10);
+    setVal("backup-policy-enabled", String(p.auto_backup_enabled !== false));
+    setVal("backup-policy-interval", String(p.auto_backup_interval_hours !== undefined ? p.auto_backup_interval_hours : 6));
+    setVal("backup-policy-max-count", String(maxCnt));
+    setVal("backup-policy-pre-command", p.pre_command !== undefined && p.pre_command !== null ? String(p.pre_command) : "");
+    setVal("backup-policy-pre-delay", String(p.pre_command_delay_seconds !== undefined ? p.pre_command_delay_seconds : 0));
+    setVal("backup-policy-post-command", p.post_command !== undefined && p.post_command !== null ? String(p.post_command) : "");
+  }
+
+  async function loadBackupPolicy() {
     try {
-      const res = await fetch('/api/backups/list');
-      if (!res.ok) throw new Error(this._t('t_backup_err_fetch_list', 'Error al obtener la lista de backups'));
-      this.backupsList = await res.json();
-
-      let totalBytes = 0;
-      this.backupsList.forEach(b => { totalBytes += (b.size_bytes || 0); });
-
-      if (totalCountEl) totalCountEl.textContent = this._tf('t_backup_count_copies', [this.backupsList.length], '{0} copias');
-      if (totalSizeEl) totalSizeEl.textContent = this.formatBytes(totalBytes);
-
-      tableBody.innerHTML = '';
-      if (this.backupsList.length === 0) {
-        if (emptyState) emptyState.style.display = 'block';
-        return;
+      const res = await global.fetch("/api/backups/policy", { cache: "no-store", credentials: "same-origin" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        showPolicyError(formatApiError(data, t("backups.policy_load_error", null, "Error cargando la política de respaldos.")));
+        return null;
       }
-
-      if (emptyState) emptyState.style.display = 'none';
-
-      this.backupsList.forEach(b => {
-        const tr = document.createElement('tr');
-        
-        // Origin badge (Manual vs Auto)
-        const originBadge = b.is_auto 
-          ? `<span class="badge" style="display:inline-flex; align-items:center; gap:4px; background: rgba(56, 139, 253, 0.15); border: 1px solid #388bfd; color: #58a6ff;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ${this._t('t_backup_badge_auto', 'Automático')}</span>`
-          : `<span class="badge" style="display:inline-flex; align-items:center; gap:4px; background: rgba(46, 160, 67, 0.15); border: 1px solid #2ea043; color: #3fb950;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> ${this._t('t_backup_badge_manual', 'Manual')}</span>`;
-
-        // Scope badge
-        const scope = b.scope || 'full';
-        let scopeBadge = '';
-        if (scope === 'worlds') {
-          scopeBadge = `<span class="badge-scope badge-scope-worlds">${this._t('t_backup_scope_worlds', 'Solo Mundos')}</span>`;
-        } else if (scope === 'worlds_plugins' || scope === 'worlds_config') {
-          scopeBadge = `<span class="badge-scope badge-scope-worlds_plugins">${this._t('t_backup_scope_worlds_config', 'Mundo + Config')}</span>`;
-        } else if (scope === 'custom') {
-          scopeBadge = `<span class="badge-scope badge-scope-custom">${this._t('t_backup_scope_custom', 'Personalizado')}</span>`;
-        } else {
-          scopeBadge = `<span class="badge-scope badge-scope-full">${this._t('t_backup_badge_full', 'Completo')}</span>`;
-        }
-
-        tr.innerHTML = `
-          <td>
-            <div style="display: flex; align-items: center; gap: 6px; font-weight: 600; font-family: var(--font-mono); font-size: 0.88rem; color: #c9d1d9;">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
-              ${this.escapeHtml(b.filename)}
-            </div>
-          </td>
-          <td>${originBadge}</td>
-          <td>${scopeBadge}</td>
-          <td style="color: var(--text-dim); font-size: 0.85rem;">${b.created_at || '--'}</td>
-          <td style="font-family: var(--font-mono); font-size: 0.85rem; color: #79c0ff;">${b.size_formatted || '--'}</td>
-          <td style="text-align: right;">
-            <div style="display: inline-flex; gap: 6px;">
-              <a href="/api/backups/download/${encodeURIComponent(b.filename)}" class="btn btn-outline" style="padding: 4px 10px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 4px;" title="${this._t('t_backup_download_title', 'Descargar archivo zip')}">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                ${this._t('t_backup_download', 'Descargar')}
-              </a>
-              <button class="btn btn-warning" style="padding: 4px 10px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 4px;" data-action="restore" title="${this._t('t_backup_restore_title', 'Restaurar copia de seguridad')}">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-                ${this._t('t_backup_restore', 'Restaurar')}
-              </button>
-              <button class="btn btn-danger" style="padding: 4px 10px; font-size: 0.8rem; display: inline-flex; align-items: center;" data-action="delete" title="${this._t('t_backup_delete_title', 'Eliminar copia')}">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-              </button>
-            </div>
-          </td>
-        `;
-        tr.querySelector('[data-action="restore"]')?.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          this.restoreBackup(b.filename);
-        });
-        tr.querySelector('[data-action="delete"]')?.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          this.deleteBackup(b.filename);
-        });
-        tableBody.appendChild(tr);
-      });
-
-    } catch (err) {
-      console.error(err);
-      App.showToast(err.message, 'danger');
+      showPolicyError("");
+      renderBackupPolicy(data);
+      return data;
+    } catch (_) {
+      showPolicyError(t("backups.policy_load_conn_error", null, "Error de conexión al cargar la política de respaldos."));
+      return null;
     }
-  },
+  }
 
-  openCreateModal() {
-    const modal = document.getElementById('modal-create-backup');
-    if (modal) {
-      modal.classList.add('open');
-      this.selectScope('full');
-      const tagInput = document.getElementById('backup-modal-tag');
-      if (tagInput) tagInput.value = 'manual';
+  async function saveBackupPolicy() {
+    showPolicyError("");
 
-      const compModal = document.getElementById('backup-modal-compression');
-      if (compModal) compModal.checked = this.configCompression !== undefined ? this.configCompression : true;
-
-      const stopModal = document.getElementById('backup-modal-stop');
-      if (stopModal) stopModal.checked = this.configStopServer !== undefined ? this.configStopServer : false;
-
-      const preCmdModal = document.getElementById('backup-modal-pre-cmd');
-      if (preCmdModal) preCmdModal.value = this.configPreCommand !== undefined ? this.configPreCommand : 'Save';
-    }
-  },
-
-  closeCreateModal() {
-    const modal = document.getElementById('modal-create-backup');
-    if (modal) {
-      modal.classList.remove('open');
-    }
-  },
-
-  selectScope(scope) {
-    const cleanScope = (scope === 'custom') ? 'custom' : 'full';
-    this.selectedScope = cleanScope;
-    const cards = document.querySelectorAll('#modal-create-backup .backup-scope-card');
-    cards.forEach(c => {
-      c.classList.toggle('selected', c.getAttribute('data-scope') === cleanScope);
-    });
-
-    const customBox = document.getElementById('backup-custom-targets-box');
-    if (cleanScope === 'custom') {
-      if (customBox) customBox.style.display = 'block';
-      this.loadTargets();
-    } else {
-      if (customBox) customBox.style.display = 'none';
-    }
-  },
-
-  selectConfigScope(scope) {
-    const cleanScope = (scope === 'custom') ? 'custom' : 'full';
-    this.configScope = cleanScope;
-    const cards = document.querySelectorAll('.backup-cfg-scope-card');
-    cards.forEach(c => {
-      c.classList.toggle('selected', c.getAttribute('data-scope') === cleanScope);
-    });
-
-    const customBox = document.getElementById('backup-cfg-custom-targets-box');
-    if (cleanScope === 'custom') {
-      if (customBox) customBox.style.display = 'block';
-      this.loadConfigTargets();
-    } else {
-      if (customBox) customBox.style.display = 'none';
-    }
-  },
-
-  async loadConfigTargets() {
-    const container = document.getElementById('backup-cfg-targets-list');
-    if (!container) return;
-
-    if (!this.availableTargets) {
-      container.innerHTML = `<div style="color: var(--text-dim); font-size: 0.82rem; padding: 12px; text-align: center;">${this._t('t_backup_analyzing', 'Analizando carpetas del servidor...')}</div>`;
-      try {
-        const res = await fetch('/api/backups/targets');
-        if (res.ok) {
-          this.availableTargets = await res.json();
-        }
-      } catch (e) {}
+    const intervalCheck = validateStrictInt(getVal("backup-policy-interval", "6"), 1, 168, t("backups.policy_interval_label", null, "Intervalo de respaldos"));
+    if (!intervalCheck.ok) {
+      showPolicyError(intervalCheck.error);
+      notify(intervalCheck.error, "error");
+      return { success: false, error: intervalCheck.error };
     }
 
-    container.innerHTML = '';
-    if (!this.availableTargets || this.availableTargets.length === 0) {
-      container.innerHTML = `<div style="color: var(--text-dim); font-size: 0.82rem; padding: 12px; text-align: center;">${this._t('t_backup_no_targets', 'No hay carpetas ni archivos disponibles en el servidor aún.')}</div>`;
-      return;
+    const maxCountCheck = validateStrictInt(getVal("backup-policy-max-count", "10"), 1, 500, t("backups.policy_max_count_label", null, "Copias máximas"));
+    if (!maxCountCheck.ok) {
+      showPolicyError(maxCountCheck.error);
+      notify(maxCountCheck.error, "error");
+      return { success: false, error: maxCountCheck.error };
     }
 
-    const savedTargets = Array.isArray(this.configTargets) ? this.configTargets : [];
-
-    this.availableTargets.forEach(target => {
-      const item = document.createElement('div');
-      item.className = 'backup-target-item';
-
-      let iconSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
-      if (target.category === 'world' || target.type === 'world') {
-        iconSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
-      } else if (target.category === 'plugin' || target.type === 'plugin') {
-        iconSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#a855f7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>';
-      } else if (target.category === 'config' || target.type === 'config') {
-        iconSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
-      } else if (!target.is_dir) {
-        iconSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
-      }
-
-      let isChecked = false;
-      if (savedTargets.length > 0) {
-        isChecked = savedTargets.includes(target.name);
-      } else {
-        isChecked = target.category === 'world' || target.category === 'config' || (target.name && (target.name.endsWith('.ini') || target.name.endsWith('.json')));
-      }
-
-      item.innerHTML = `
-        <label class="backup-target-label" for="cfg-target-cb-${this.escapeHtml(target.name)}">
-          <input type="checkbox" id="cfg-target-cb-${this.escapeHtml(target.name)}" class="backup-cfg-target-cb" value="${this.escapeHtml(target.name)}" ${isChecked ? 'checked' : ''}>
-          <span style="display:inline-flex; align-items:center;">${iconSvg}</span>
-          <span style="font-family: var(--font-mono);">${this.escapeHtml(target.name)}</span>
-        </label>
-        <span class="backup-target-size">${target.size_formatted || target.size_fmt || '0 B'}</span>
-      `;
-      container.appendChild(item);
-    });
-  },
-
-  toggleAllConfigTargets(check) {
-    const cbs = document.querySelectorAll('.backup-cfg-target-cb');
-    cbs.forEach(cb => { cb.checked = !!check; });
-  },
-
-  async loadTargets() {
-    const container = document.getElementById('backup-targets-list');
-    if (!container) return;
-
-    if (this.availableTargets && container.children.length > 0) {
-      return;
+    const preCmdCheck = validateCommand(getVal("backup-policy-pre-command", ""), t("backups.pre_cmd_label", null, "Comando Previo (RCON)"));
+    if (!preCmdCheck.ok) {
+      showPolicyError(preCmdCheck.error);
+      notify(preCmdCheck.error, "error");
+      return { success: false, error: preCmdCheck.error };
     }
 
-    container.innerHTML = `<div style="color: var(--text-dim); font-size: 0.82rem; padding: 12px; text-align: center;">${this._t('t_backup_analyzing', 'Analizando carpetas del servidor...')}</div>`;
-
-    try {
-      const res = await fetch('/api/backups/targets');
-      if (!res.ok) throw new Error(this._t('t_backup_err_targets', 'Error al consultar estructura de carpetas'));
-      this.availableTargets = await res.json();
-
-      container.innerHTML = '';
-      if (this.availableTargets.length === 0) {
-        container.innerHTML = `<div style="color: var(--text-dim); font-size: 0.82rem; padding: 12px; text-align: center;">${this._t('t_backup_no_targets', 'No hay carpetas ni archivos disponibles en el servidor aún.')}</div>`;
-        return;
-      }
-
-      this.availableTargets.forEach(target => {
-        const item = document.createElement('div');
-        item.className = 'backup-target-item';
-
-        let iconSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
-        let defaultChecked = true;
-        if (target.type === 'world') {
-          iconSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
-        } else if (target.type === 'plugin') {
-          iconSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#a855f7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>';
-        } else if (target.type === 'config') {
-          iconSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
-        } else if (!target.is_dir) {
-          iconSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
-          defaultChecked = target.name.endsWith('.properties') || target.name.endsWith('.json') || target.name.endsWith('.yml');
-        }
-
-        item.innerHTML = `
-          <label class="backup-target-label" for="target-cb-${this.escapeHtml(target.name)}">
-            <input type="checkbox" id="target-cb-${this.escapeHtml(target.name)}" class="backup-target-cb" value="${this.escapeHtml(target.name)}" ${defaultChecked ? 'checked' : ''}>
-            <span style="display:inline-flex; align-items:center;">${iconSvg}</span>
-            <span style="font-family: var(--font-mono);">${this.escapeHtml(target.name)}</span>
-          </label>
-          <span class="backup-target-size">${target.size_fmt || '0 B'}</span>
-        `;
-        container.appendChild(item);
-      });
-
-    } catch (err) {
-      container.innerHTML = `<div style="color: #f85149; font-size: 0.82rem; padding: 8px;">${this._tf('t_backup_err_loading_targets', [err.message], 'Error al cargar elementos: {0}')}</div>`;
-    }
-  },
-
-  toggleAllTargets(check) {
-    const cbs = document.querySelectorAll('.backup-target-cb');
-    cbs.forEach(cb => { cb.checked = !!check; });
-  },
-
-  async submitCreateBackup() {
-    const btn = document.getElementById('btn-modal-submit-backup');
-    const progBox = document.getElementById('backup-progress-box');
-    const tagInput = document.getElementById('backup-modal-tag');
-    const tag = (tagInput ? tagInput.value.trim() : '') || 'manual';
-
-    const compModal = document.getElementById('backup-modal-compression');
-    const stopModal = document.getElementById('backup-modal-stop');
-    const preCmdModal = document.getElementById('backup-modal-pre-cmd');
-
-    const compression = compModal ? compModal.checked : true;
-    const stopServer = stopModal ? stopModal.checked : false;
-    const preCommand = preCmdModal ? preCmdModal.value.trim() : 'Save';
-
-    let selectedTargets = null;
-
-    if (this.selectedScope === 'custom') {
-      const cbs = document.querySelectorAll('.backup-target-cb:checked');
-      selectedTargets = Array.from(cbs).map(cb => cb.value);
-      if (selectedTargets.length === 0) {
-        App.showToast(this._t('t_backup_warn_select_target', 'Debes seleccionar al menos una carpeta o archivo para respaldar'), 'warning');
-        return;
-      }
+    const preDelayCheck = validateStrictInt(getVal("backup-policy-pre-delay", "0"), 0, 3600, t("backups.pre_delay_label", null, "Espera tras Pre-Comando"));
+    if (!preDelayCheck.ok) {
+      showPolicyError(preDelayCheck.error);
+      notify(preDelayCheck.error, "error");
+      return { success: false, error: preDelayCheck.error };
     }
 
-    if (btn) {
-      btn.disabled = true;
-      btn.innerHTML = `<svg class="spin-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg> ${this._t('t_backup_compressing', 'Comprimiendo...')}`;
-    }
-    if (progBox) progBox.style.display = 'block';
-
-    try {
-      App.showToast(this._t('t_backup_toast_start_compression', 'Iniciando compresión del respaldo...'), 'info');
-      
-      const payload = {
-        tag: tag,
-        scope: this.selectedScope,
-        targets: selectedTargets,
-        compression: compression,
-        stop_server: stopServer,
-        pre_command: preCommand
-      };
-
-      const res = await fetch('/api/backups/create', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || this._t('t_backup_err_create', 'Error al crear la copia de seguridad'));
-
-      App.showToast(this._tf('t_backup_toast_created', [data.filename, data.size_formatted], 'Copia creada con éxito: {0} ({1})'), 'success');
-      this.closeCreateModal();
-      await this.fetchBackupsList();
-    } catch (err) {
-      App.showToast(err.message, 'danger');
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> ${this._t('t_backup_create_btn', 'Crear Copia de Seguridad')}`;
-      }
-      if (progBox) progBox.style.display = 'none';
-    }
-  },
-
-  async restoreBackup(filename) {
-    const ok = await App.confirm({
-      title: this._t('t_backup_confirm_restore_title', 'Restaurar Copia de Seguridad'),
-      message: this._tf('t_backup_confirm_restore_msg', [filename], "¿Estás seguro de que deseas restaurar la copia de seguridad '{0}'?\n\nADVERTENCIA: Esta acción reemplazará los archivos y mundos actuales por los contenidos en la copia de seguridad. El servidor debe estar APAGADO."),
-      confirmText: this._t('t_backup_confirm_restore_btn', 'Restaurar Copia'),
-      warning: true
-    });
-    if (!ok) return;
-
-    try {
-      App.showToast(this._t('t_backup_toast_restoring', 'Restaurando copia de seguridad...'), 'info');
-      const res = await fetch('/api/backups/restore', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || this._t('t_backup_err_restore', 'Error al restaurar la copia'));
-
-      App.showToast(this._t('t_backup_toast_restored', 'Copia de seguridad restaurada correctamente.'), 'success');
-    } catch (err) {
-      App.showToast(err.message, 'danger');
-    }
-  },
-
-  async deleteBackup(filename) {
-    const ok = await App.confirm({
-      title: this._t('t_backup_confirm_delete_title', 'Eliminar Copia de Seguridad'),
-      message: this._tf('t_backup_confirm_delete_msg', [filename], "¿Deseas eliminar permanentemente la copia de seguridad '{0}'?"),
-      confirmText: this._t('t_backup_confirm_delete_btn', 'Eliminar Copia'),
-      danger: true
-    });
-    if (!ok) return;
-
-    try {
-      const res = await fetch(`/api/backups/${encodeURIComponent(filename)}`, {
-        method: 'DELETE'
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || this._t('t_backup_err_delete', 'Error al eliminar copia'));
-
-      App.showToast(this._t('t_backup_toast_deleted', 'Copia de seguridad eliminada'), 'success');
-      await this.fetchBackupsList();
-    } catch (err) {
-      App.showToast(err.message, 'danger');
-    }
-  },
-
-  async fetchBackupConfig() {
-    try {
-      const res = await fetch('/api/backups/config');
-      if (!res.ok) return;
-      const cfg = await res.json();
-
-      const inputMax = document.getElementById('backup-config-max');
-      if (inputMax) inputMax.value = cfg.backup_max_count || 5;
-
-      const compToggle = document.getElementById('backup-config-compression');
-      if (compToggle) compToggle.checked = cfg.backup_compression !== false;
-
-      const stopToggle = document.getElementById('backup-config-stop');
-      if (stopToggle) stopToggle.checked = !!cfg.backup_stop_server;
-
-      const preCmdInput = document.getElementById('backup-config-pre-cmd');
-      if (preCmdInput) preCmdInput.value = cfg.backup_pre_command !== undefined ? cfg.backup_pre_command : 'Save';
-
-      this.configCompression = cfg.backup_compression !== false;
-      this.configStopServer = !!cfg.backup_stop_server;
-      this.configPreCommand = cfg.backup_pre_command !== undefined ? cfg.backup_pre_command : 'Save';
-
-      this.configScope = (cfg.backup_scope === 'custom') ? 'custom' : 'full';
-      this.configTargets = Array.isArray(cfg.backup_targets) ? cfg.backup_targets : [];
-      this.selectConfigScope(this.configScope);
-    } catch (err) {
-      console.warn("Could not fetch backup config:", err);
-    }
-  },
-
-  async saveBackupConfig() {
-    const inputMax = document.getElementById('backup-config-max');
-    const compToggle = document.getElementById('backup-config-compression');
-    const stopToggle = document.getElementById('backup-config-stop');
-    const preCmdInput = document.getElementById('backup-config-pre-cmd');
-
-    let selectedTargets = [];
-
-    if (this.configScope === 'custom') {
-      const cbs = document.querySelectorAll('.backup-cfg-target-cb:checked');
-      selectedTargets = Array.from(cbs).map(cb => cb.value);
-      if (selectedTargets.length === 0) {
-        App.showToast(this._t('t_backup_warn_select_target', 'Debes seleccionar al menos una carpeta o archivo para respaldar'), 'warning');
-        return;
-      }
+    const postCmdCheck = validateCommand(getVal("backup-policy-post-command", ""), t("backups.post_cmd_label", null, "Comando Posterior (RCON)"));
+    if (!postCmdCheck.ok) {
+      showPolicyError(postCmdCheck.error);
+      notify(postCmdCheck.error, "error");
+      return { success: false, error: postCmdCheck.error };
     }
 
     const payload = {
-      backup_max_count: parseInt(inputMax?.value || '5', 10),
-      backup_scope: this.configScope || 'full',
-      backup_targets: selectedTargets,
-      backup_compression: compToggle ? compToggle.checked : true,
-      backup_stop_server: stopToggle ? stopToggle.checked : false,
-      backup_pre_command: preCmdInput ? preCmdInput.value.trim() : 'Save'
+      auto_backup_enabled: getVal("backup-policy-enabled", "true") === "true",
+      auto_backup_interval_hours: intervalCheck.value,
+      backup_max_count: maxCountCheck.value,
+      retention_count: maxCountCheck.value,
+      pre_command: preCmdCheck.value,
+      pre_command_delay_seconds: preDelayCheck.value,
+      post_command: postCmdCheck.value
     };
 
     try {
-      const res = await fetch('/api/backups/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await global.fetch("/api/backups/policy", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
         body: JSON.stringify(payload)
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || this._t('t_backup_err_save_cfg', 'Error guardando configuración de respaldo'));
-
-      this.configCompression = payload.backup_compression;
-      this.configStopServer = payload.backup_stop_server;
-      this.configPreCommand = payload.backup_pre_command;
-
-      App.showToast(this._t('t_backup_toast_cfg_saved', 'Configuración de alcance y retención guardada correctamente.'), 'success');
-    } catch (err) {
-      App.showToast(err.message, 'danger');
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !(data && data.success)) {
+        const errMsg = formatApiError(data, t("backups.policy_save_error", null, "Error al guardar la política de respaldos."));
+        showPolicyError(errMsg);
+        notify(errMsg, "error");
+        return data || { success: false, detail: errMsg };
+      }
+      showPolicyError("");
+      renderBackupPolicy(data.policy || payload);
+      notify(t("backups.policy_save_ok", null, "Política de respaldos guardada con éxito."), "success");
+      return data;
+    } catch (_) {
+      const errMsg = t("backups.policy_save_conn_error", null, "Error de conexión al guardar la política de respaldos.");
+      showPolicyError(errMsg);
+      notify(errMsg, "error");
+      return { success: false, error: errMsg };
     }
-  },
-
-  saveRetentionConfig() {
-    return this.saveBackupConfig();
-  },
-
-  formatBytes(bytes) {
-    if (bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
-  },
-
-  escapeHtml(str) {
-    if (!str) return '';
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
   }
-};
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', () => Backups.init());
-} else {
-  Backups.init();
-}
+  function renderBackups(backups) {
+    const tbody = getEl("backups-table-body");
+    if (!tbody) return;
+    tbody.innerHTML = "";
+
+    const list = Array.isArray(backups) ? backups : [];
+    lastBackups = list;
+    if (list.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color: var(--text-dim); padding: 24px;">${esc(t("backups.empty", null, "No existen copias de seguridad aún."))}</td></tr>`;
+      return;
+    }
+
+    list.forEach((b) => {
+      const filename = b && b.filename !== undefined ? String(b.filename) : "";
+      const sizeMb = b && b.size_mb !== undefined ? String(b.size_mb) : "0";
+      const createdAt = b && b.created_at !== undefined ? String(b.created_at) : "";
+      const safeFilename = esc(filename);
+      const encodedFilename = encodeURIComponent(filename);
+
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><strong>${safeFilename}</strong></td>
+        <td>${esc(sizeMb)} MB</td>
+        <td>${esc(createdAt)}</td>
+        <td>
+          <div style="display: inline-flex; align-items: center; gap: 6px;">
+            <a href="/api/backups/download/${encodedFilename}" class="btn btn-outline" title="${esc(t("backups.download_title", null, "Descargar copia de seguridad"))}" download style="padding: 4px 8px; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; color: #58a6ff; border-color: rgba(56, 189, 248, 0.4); background: rgba(56, 189, 248, 0.08); text-decoration: none; border-radius: 6px;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </a>
+            <button type="button" class="btn btn-warning" data-backup-action="restore" data-filename="${safeFilename}" style="padding: 4px 10px; font-size: 11px;">${esc(t("backups.restore", null, "Restaurar"))}</button>
+            <button type="button" class="btn btn-danger" data-backup-action="delete" data-filename="${safeFilename}" style="padding: 4px 10px; font-size: 11px;">${esc(t("backups.delete", null, "Eliminar"))}</button>
+          </div>
+        </td>
+      `;
+
+      const restoreBtn = tr.querySelector('[data-backup-action="restore"]');
+      if (restoreBtn) restoreBtn.addEventListener("click", () => restoreBackup(filename));
+      const deleteBtn = tr.querySelector('[data-backup-action="delete"]');
+      if (deleteBtn) deleteBtn.addEventListener("click", () => deleteBackup(filename));
+
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function loadBackups() {
+    try {
+      const res = await global.fetch("/api/backups", { cache: "no-store", credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      const list = data && Array.isArray(data.backups) ? data.backups : [];
+      renderBackups(list);
+      if (data && data.policy && typeof data.policy === "object") {
+        showPolicyError("");
+        renderBackupPolicy(data.policy);
+      }
+      return list;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async function createBackupNow() {
+    const name = await askPrompt({
+      title: t("backups.create_title", null, "Crear Copia de Seguridad"),
+      message: t("backups.create_message", null, "Nombre descriptivo para identificar este respaldo (opcional):"),
+      placeholder: t("backups.create_placeholder", null, "ej: antes_del_jefe"),
+      confirmText: t("backups.create_confirm", null, "Crear Copia")
+    });
+    if (name === null) return null;
+    notify(t("backups.creating", null, "Comprimiendo mundo guardado..."), "info");
+    try {
+      const res = await global.fetch("/api/backups/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ name: name || "", tag: name || "" })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data && data.success) {
+        notify(t("backups.created", null, "Copia de seguridad generada con éxito."), "success");
+        await loadBackups();
+      } else {
+        const errMsg = formatApiError(data, "Error desconocido");
+        notify(t("backups.create_error", { error: errMsg }, `Error creando backup: ${errMsg}`), "error");
+      }
+      return data;
+    } catch (_) {
+      notify(t("backups.create_conn_error", null, "Error de conexión al crear copia de seguridad."), "error");
+      return null;
+    }
+  }
+
+  async function restoreBackup(filename) {
+    const safeName = String(filename || "");
+    const ok = await askConfirm({
+      title: t("backups.restore_title", null, "Restaurar Copia de Seguridad"),
+      message: t(
+        "backups.restore_message",
+        { filename: safeName },
+        `¿Restaurar '${safeName}'?\n\nLos datos actuales del mundo serán reemplazados (se creará una salvaguarda automática antes) y el servidor se reiniciará si estaba en línea.`
+      ),
+      confirmText: t("backups.restore_confirm", null, "Restaurar Respaldo"),
+      danger: true
+    });
+    if (!ok) return null;
+    notify(t("backups.restoring", null, "Restaurando copia..."), "info");
+    try {
+      const res = await global.fetch("/api/backups/restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ filename: safeName })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data && data.success) {
+        notify(t("backups.restored", null, "Mundo restaurado con éxito."), "success");
+      } else {
+        const errMsg = formatApiError(data, "Error desconocido");
+        notify(t("backups.restore_error", { error: errMsg }, `Error al restaurar: ${errMsg}`), "error");
+      }
+      return data;
+    } catch (_) {
+      notify(t("backups.restore_conn_error", null, "Error de conexión al restaurar copia."), "error");
+      return null;
+    }
+  }
+
+  async function deleteBackup(filename) {
+    const safeName = String(filename || "");
+    const ok = await askConfirm({
+      title: t("backups.delete_title", null, "Eliminar Copia de Seguridad"),
+      message: t(
+        "backups.delete_message",
+        { filename: safeName },
+        `¿Estás seguro de eliminar permanentemente la copia '${safeName}'?`
+      ),
+      confirmText: t("backups.delete_confirm", null, "Eliminar"),
+      danger: true
+    });
+    if (!ok) return null;
+    try {
+      const res = await global.fetch("/api/backups/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ filename: safeName })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || (data && data.success === false)) {
+        notify(formatApiError(data, t("backups.delete_conn_error", null, "Error al eliminar copia.")), "error");
+        return data;
+      }
+      notify(t("backups.deleted", null, "Copia eliminada."), "info");
+      await loadBackups();
+      return data;
+    } catch (_) {
+      notify(t("backups.delete_conn_error", null, "Error de conexión al eliminar copia."), "error");
+      return null;
+    }
+  }
+
+  if (typeof global.addEventListener === "function") {
+    global.addEventListener("pw:language_changed", () => {
+      if (lastBackups !== null) renderBackups(lastBackups);
+    });
+  }
+
+  const PwBackups = {
+    loadBackups,
+    renderBackups,
+    loadBackupPolicy,
+    saveBackupPolicy,
+    renderBackupPolicy,
+    getPolicy: () => lastPolicy,
+    createBackupNow,
+    restoreBackup,
+    deleteBackup
+  };
+
+  global.Backups = PwBackups;
+  global.PwBackups = PwBackups;
+})(typeof window !== "undefined" ? window : globalThis);

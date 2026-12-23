@@ -1,4 +1,4 @@
-// Dockraft Console & Controls Script
+// Palworld Console & Controls Script
 const Console = {
   socket: null,
   history: [],
@@ -41,7 +41,7 @@ const Console = {
     if (this._statusTimer) clearInterval(this._statusTimer);
     this._statusTimer = setInterval(() => this.pollStatus(), 3000);
 
-    window.addEventListener('dockraft:language_changed', () => {
+    window.addEventListener('pw:language_changed', () => {
       if (this.lastStats) this.updateStatsUI(this.lastStats);
       if (this.lastTps !== undefined && this.lastTps !== null) {
         this.updateTpsUI(this.lastTps);
@@ -165,7 +165,12 @@ const Console = {
     };
 
     this.socket.onclose = (event) => {
-      if (event && (event.code === 4001 || event.code === 4003 || event.code === 1008)) {
+      if (event && (event.code === 4003 || event.code === 4403)) {
+        this._wasConnected = false;
+        this.appendTerminalLine(this._t('console_forbidden', '[Palworld] Acceso denegado a la consola (permiso requerido).'));
+        return;
+      }
+      if (event && (event.code === 4001 || event.code === 1008)) {
         if (typeof App !== 'undefined' && App.handleSessionExpired) {
           App.handleSessionExpired();
         } else {
@@ -319,21 +324,7 @@ const Console = {
 
   checkInstalled(stats) {
     if (!stats) return;
-    const banner = document.getElementById('console-uninstalled-banner');
-    if (stats.is_installed === false) {
-      if (banner) banner.style.display = 'flex';
-      if (!this.checkedInitialInstall) {
-        this.checkedInitialInstall = true;
-        // Automatically switch to installer tab on first load if no server is installed
-        setTimeout(() => {
-          App.switchTab('installer');
-          App.showToast(this._t('t_console_welcome_toast', 'Bienvenido: Selecciona una versión para instalar tu servidor'), 'info');
-        }, 300);
-      }
-    } else {
-      if (banner) banner.style.display = 'none';
-      this.checkedInitialInstall = true;
-    }
+    this.checkedInitialInstall = true;
   },
 
   async pollStatus() {

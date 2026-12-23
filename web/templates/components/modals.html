@@ -1,228 +1,3 @@
-<!-- Modal: Create Selective Backup -->
-<div class="modal-backdrop" id="modal-create-backup">
-  <div class="modal-box" style="max-width: 580px;">
-    <div class="modal-header">
-      <h3 style="display: flex; align-items: center; gap: 8px;">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-        <span data-i18n="t_modal_backup_title">Crear Copia de Seguridad</span>
-      </h3>
-      <button class="action-icon-btn" onclick="Backups.closeCreateModal()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-    </div>
-    <div class="modal-body">
-      <p style="font-size: 0.86rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 16px;">
-        <span data-i18n="t_modal_backup_intro_a">Selecciona qué contenido deseas incluir en el archivo </span><code>.zip</code><span data-i18n="t_modal_backup_intro_b"> para optimizar el almacenamiento o respaldar carpetas específicas.</span>
-      </p>
-
-      <!-- Scope Option Cards -->
-      <div class="backup-scope-grid">
-        <div class="backup-scope-card selected" data-scope="full" onclick="Backups.selectScope('full')">
-          <div class="backup-scope-header">
-            <span class="backup-scope-icon" style="display:inline-flex; align-items:center;">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
-            </span>
-            <span class="backup-scope-title" data-i18n="t_modal_backup_scope_full">Servidor Completo</span>
-          </div>
-          <div class="backup-scope-desc" data-i18n="t_modal_backup_scope_full_desc">
-            Respalda todos los archivos, mundos, plugins/mods y configuraciones.
-          </div>
-        </div>
-
-        <div class="backup-scope-card" data-scope="custom" onclick="Backups.selectScope('custom')">
-          <div class="backup-scope-header">
-            <span class="backup-scope-icon" style="display:inline-flex; align-items:center;">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#eab308" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            </span>
-            <span class="backup-scope-title" data-i18n="t_modal_backup_scope_custom">Personalizado</span>
-          </div>
-          <div class="backup-scope-desc" data-i18n="t_modal_backup_scope_custom_desc">
-            Elige exactamente qué carpetas o archivos específicos respaldar.
-          </div>
-        </div>
-      </div>
-
-      <!-- Custom Targets Checkbox Container -->
-      <div id="backup-custom-targets-box" style="display: none; margin-top: 16px;">
-        <div style="display: flex; flex-direction: row; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-          <span style="font-size: 0.85rem; font-weight: 600; color: #c9d1d9;" data-i18n="t_modal_backup_targets_title">Selecciona carpetas y archivos a incluir:</span>
-          <div style="display: flex; gap: 10px; font-size: 0.78rem;">
-            <a href="javascript:void(0)" onclick="Backups.toggleAllTargets(true)" style="color: #58a6ff; text-decoration: underline;" data-i18n="t_modal_backup_targets_all">Todos</a>
-            <span style="color: var(--border-color);">|</span>
-            <a href="javascript:void(0)" onclick="Backups.toggleAllTargets(false)" style="color: var(--text-dim); text-decoration: underline;" data-i18n="t_modal_backup_targets_none">Ninguno</a>
-          </div>
-        </div>
-        <div id="backup-targets-list" class="backup-targets-list">
-          <!-- Populated dynamically from /api/backups/targets -->
-        </div>
-      </div>
-
-      <!-- Optional Tag / Note -->
-      <div class="form-group" style="margin-top: 16px;">
-        <label class="form-label" for="backup-modal-tag" data-i18n="t_modal_backup_tag_label">Etiqueta o Nota (Opcional)</label>
-        <input type="text" class="form-input" id="backup-modal-tag" data-i18n-placeholder="t_modal_backup_tag_placeholder" placeholder="ej: antes-del-evento, pre-update" value="manual">
-        <div class="field-hint" data-i18n="t_modal_backup_tag_hint">Identificador descriptivo en el nombre del archivo generado.</div>
-      </div>
-
-      <!-- Execution Parameters: Compression, Stop Server, Pre-Command -->
-      <div style="padding: 12px; background: rgba(22, 27, 34, 0.6); border: 1px solid #30363d; border-radius: 8px; margin-top: 16px;">
-        <div style="font-size: 0.84rem; font-weight: 600; color: #cbd5e1; margin-bottom: 10px; display: flex; align-items: center; gap: 6px;">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/>          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span data-i18n="t_modal_backup_params_title">Parámetros de Ejecución</span>
-        </div>
-
-        <!-- 1. Comprimir la copia -->
-        <div class="form-group" style="display: flex; flex-direction: row; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-          <div>
-            <label class="form-label" style="margin-bottom: 2px; cursor: pointer; color: #f0f6fc;" for="backup-modal-compression" data-i18n="t_modal_backup_compression_label">
-              Comprimir la copia (.zip)
-            </label>
-            <div class="field-hint" data-i18n="t_modal_backup_compression_hint">Aplica compresión DEFLATED. Desactivado (STORE) es ultra-rápido sin uso de CPU.</div>
-          </div>
-          <label class="toggle-switch-compact" style="flex-shrink: 0; margin-left: 14px;">
-            <input type="checkbox" id="backup-modal-compression" checked>
-            <span class="slider-compact"></span>
-          </label>
-        </div>
-
-        <!-- 2. Apagar el servidor durante el backup -->
-        <div class="form-group" style="display: flex; flex-direction: row; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-          <div>
-            <label class="form-label" style="margin-bottom: 2px; cursor: pointer; color: #f0f6fc;" for="backup-modal-stop" data-i18n="t_modal_backup_stop_label">
-              Apagar el servidor durante el backup
-            </label>
-            <div class="field-hint" data-i18n="t_modal_backup_stop_hint">Detiene el servidor para liberar session.lock e integridad total, y lo reinicia al finalizar.</div>
-          </div>
-          <label class="toggle-switch-compact" style="flex-shrink: 0; margin-left: 14px;">
-            <input type="checkbox" id="backup-modal-stop">
-            <span class="slider-compact"></span>
-          </label>
-        </div>
-
-        <!-- 3. Ejecutar comando antes del respaldo -->
-        <div class="form-group" style="margin-bottom: 0;">
-          <label class="form-label" for="backup-modal-pre-cmd" style="color: #f0f6fc;" data-i18n="t_modal_backup_precmd_label">
-            Ejecutar comando antes del respaldo
-          </label>
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <span style="color: var(--text-dim); font-family: var(--font-mono); font-weight: bold;">></span>
-            <input type="text" class="form-input" id="backup-modal-pre-cmd" placeholder="Save" value="Save">
-          </div>
-          <div class="field-hint"><span data-i18n="t_modal_backup_precmd_hint_a">Comando enviado a la consola del servidor antes de iniciar el respaldo (ej: </span><code>Save</code><span data-i18n="t_modal_backup_precmd_hint_b">).</span></div>
-        </div>
-      </div>
-    </div>
-    <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 10px;">
-      <button class="btn btn-outline" onclick="Backups.closeCreateModal()" data-i18n="t_modal_cancel">Cancelar</button>
-      <button class="btn btn-primary" id="btn-modal-submit-backup" onclick="Backups.submitCreateBackup()" style="display: inline-flex; align-items: center; gap: 6px;">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-        Crear Copia de Seguridad
-      </button>
-    </div>
-  </div>
-</div>
-
-<!-- Modal: Webhook Channel Configuration -->
-<div class="modal-backdrop" id="webhook-config-modal">
-  <div class="modal-box" style="max-width: 520px;">
-    <div class="modal-header">
-      <h3 id="webhook-modal-title" style="display: flex; align-items: center; gap: 8px;">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        Configurar Webhook
-      </h3>
-      <button class="action-icon-btn" onclick="Webhooks.closeModal()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-    </div>
-    <div class="modal-body">
-      
-      <!-- Discord Configuration Section -->
-      <div id="modal-section-discord" style="display: none;">
-        <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 14px;" data-i18n="t_modal_webhook_discord_intro">
-          Pega el webhook generado en tu servidor de Discord. Palworld Server Manager enviará embeds con colores temáticos según cada tipo de suceso.
-        </p>
-        <div class="form-group">
-          <label class="form-label" for="webhook-discord-url" data-i18n="t_modal_webhook_discord_label">Webhook URL</label>
-          <input type="url" class="form-input" id="webhook-discord-url" placeholder="https://discord.com/api/webhooks/...">
-          <div class="field-hint" data-i18n="t_modal_webhook_discord_hint">En Discord: Ajustes de canal > Integraciones > Webhooks > Nuevo Webhook > Copiar URL.</div>
-        </div>
-      </div>
-
-      <!-- Telegram Configuration Section -->
-      <div id="modal-section-telegram" style="display: none;">
-        <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 14px;" data-i18n="t_modal_webhook_telegram_intro">
-          Ingresa el token de tu bot y el Chat ID de tu cuenta o grupo para recibir alertas oficiales en Telegram.
-        </p>
-        <div class="form-group">
-          <label class="form-label" for="webhook-telegram-token" data-i18n="t_modal_webhook_tg_token_label">Bot Token</label>
-          <input type="password" class="form-input" id="webhook-telegram-token" placeholder="123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ">
-          <div class="field-hint"><span data-i18n="t_modal_webhook_tg_token_hint_a">Genera o consulta tu bot hablando con </span><strong>@BotFather</strong><span data-i18n="t_modal_webhook_tg_token_hint_b"> en Telegram.</span></div>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="webhook-telegram-chatid" data-i18n="t_modal_webhook_tg_chat_label">Chat ID</label>
-          <input type="text" class="form-input" id="webhook-telegram-chatid" data-i18n-placeholder="t_modal_webhook_tg_chat_placeholder" placeholder="Ej: 12345678 o -100123456789">
-          <div class="field-hint"><span data-i18n="t_modal_webhook_tg_chat_hint_a">Consulta tu Chat ID personal o de tu grupo con </span><strong>@userinfobot</strong><span data-i18n="t_modal_webhook_tg_chat_hint_b"> en Telegram.</span></div>
-        </div>
-      </div>
-
-      <!-- Email Configuration Section -->
-      <div id="modal-section-email" style="display: none;">
-        <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 14px;" data-i18n="t_modal_webhook_email_intro">
-          Configura los parámetros SMTP de tu proveedor de correo (Gmail, Outlook, servidor privado) para el envío de alertas.
-        </p>
-        <div class="grid-2">
-          <div class="form-group">
-            <label class="form-label" for="webhook-email-host" data-i18n="t_modal_webhook_email_host_label">Servidor SMTP</label>
-            <input type="text" class="form-input" id="webhook-email-host" placeholder="smtp.gmail.com">
-          </div>
-          <div class="form-group">
-            <label class="form-label" for="webhook-email-port" data-i18n="t_modal_webhook_email_port_label">Puerto SMTP</label>
-            <input type="number" class="form-input" id="webhook-email-port" value="587">
-          </div>
-        </div>
-        <div class="grid-2">
-          <div class="form-group">
-            <label class="form-label" for="webhook-email-user" data-i18n="t_modal_webhook_email_user_label">Usuario / Cuenta</label>
-            <input type="text" class="form-input" id="webhook-email-user" placeholder="tu_cuenta@gmail.com">
-          </div>
-          <div class="form-group">
-            <label class="form-label" for="webhook-email-pass" data-i18n="t_modal_webhook_email_pass_label">Contraseña / App Password</label>
-            <input type="password" class="form-input" id="webhook-email-pass" placeholder="••••••••••••••••">
-          </div>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="webhook-email-from" data-i18n="t_modal_webhook_email_from_label">Remitente (From)</label>
-          <input type="text" class="form-input" id="webhook-email-from" placeholder="Palworld Alerts <tu_cuenta@gmail.com>">
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="webhook-email-to" data-i18n="t_modal_webhook_email_to_label">Destinatarios (separados por coma)</label>
-          <input type="text" class="form-input" id="webhook-email-to" data-i18n-placeholder="t_modal_webhook_email_to_placeholder" placeholder="admin@ejemplo.com, alertas@ejemplo.com">
-        </div>
-        <div class="toggle-wrapper" style="margin-top: 10px;">
-          <div>
-            <div style="font-weight: 600; font-size: 0.85rem;" data-i18n="t_modal_webhook_email_tls_label">Usar STARTTLS / TLS</div>
-            <div style="font-size: 0.72rem; color: var(--text-dim);" data-i18n="t_modal_webhook_email_tls_hint">Requerido por la mayoría de proveedores de correo modernos.</div>
-          </div>
-          <label class="toggle-switch">
-            <input type="checkbox" id="webhook-email-tls" checked>
-            <span class="slider"></span>
-          </label>
-        </div>
-      </div>
-
-    </div>
-    <div class="modal-footer" style="display: flex; flex-direction: row; justify-content: space-between; align-items: center;">
-      <button type="button" class="btn btn-outline" id="webhook-modal-test-btn" onclick="Webhooks.testCurrentModalChannel()" style="display: inline-flex; align-items: center; gap: 6px;">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-        Probar Canal
-      </button>
-      <div style="display: flex; gap: 8px;">
-        <button class="btn btn-outline" onclick="Webhooks.closeModal()" data-i18n="t_modal_cancel">Cancelar</button>
-        <button class="btn btn-primary" onclick="Webhooks.saveFromModal()" style="display: inline-flex; align-items: center; gap: 6px;">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-          <span data-i18n="t_modal_webhook_save">Guardar Ajustes</span>
-        </button>
-      </div>
-    </div>
-  </div>
-</div>
-
 <!-- Modal: File Text Editor -->
 <div class="modal-backdrop" id="file-editor-modal">
   <div class="modal-box" style="max-width: 800px; width: 95%;">
@@ -277,57 +52,6 @@
       <button class="btn btn-success" onclick="App.acceptEula()" style="display: inline-flex; align-items: center; gap: 6px;">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
         <span data-i18n="t_modal_eula_accept_btn">Aceptar y Continuar</span>
-      </button>
-    </div>
-  </div>
-</div>
-
-<!-- Modal: Import Existing Server -->
-<div class="modal-backdrop" id="import-server-modal">
-  <div class="modal-box" style="max-width: 520px;">
-    <div class="modal-header">
-      <h3 style="display: flex; align-items: center; gap: 8px;">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">        <polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
-        <span data-i18n="t_modal_import_title">Importar Servidor Existente (.zip)</span>
-      </h3>
-      <button class="action-icon-btn" onclick="Installer.closeImportModal()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-    </div>
-    <div class="modal-body">
-      <p style="font-size: 0.88rem; color: var(--text-muted); margin-bottom: 14px; line-height: 1.5;">
-        <span data-i18n="t_modal_import_desc_a">Sube un archivo comprimido </span><code>.zip</code><span data-i18n="t_modal_import_desc_b"> con la raíz de tu servidor o datos de Palworld.
-        Palworld Server Manager detectará automáticamente la configuración y archivos guardados.</span>
-      </p>
-
-      <div class="form-group">
-        <label class="form-label" for="import-server-file" data-i18n="t_modal_import_file_label">Archivo del Servidor (.zip)</label>
-        <input type="file" id="import-server-file" accept=".zip" class="form-input" style="padding: 8px;">
-      </div>
-
-      <div class="toggle-wrapper" style="margin-top: 14px;">
-        <div>
-          <div style="font-weight: 600; font-size: 0.88rem;" data-i18n="t_modal_import_eula_label">Aceptar EULA Automáticamente</div>
-          <div style="font-size: 0.75rem; color: var(--text-dim);" data-i18n="t_modal_import_eula_hint">Establece eula=true para servidores Java.</div>
-        </div>
-        <label class="toggle-switch">
-          <input type="checkbox" id="import-accept-eula" checked>
-          <span class="slider"></span>
-        </label>
-      </div>
-
-      <div id="import-progress-box" style="display: none; margin-top: 14px;">
-        <div style="display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--text-dim); margin-bottom: 4px;">
-          <span id="import-progress-text">Subiendo...</span>
-        </div>
-        <div class="progress-bar-bg" style="height: 8px;">
-          <div class="progress-bar-fill" id="import-progress-bar" style="width: 0%;"></div>
-        </div>
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-outline" onclick="Installer.closeImportModal()" data-i18n="t_modal_cancel">Cancelar</button>
-      <button class="btn btn-primary" id="btn-start-import" onclick="Installer.uploadServerZip()" style="display: inline-flex; align-items: center; gap: 6px;">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-        <span data-i18n="t_modal_import_submit">Subir e Importar</span>
       </button>
     </div>
   </div>
@@ -536,6 +260,241 @@
       <button type="button" class="btn btn-outline" id="modal-prompt-btn-cancel">Cancelar</button>
       <button type="button" class="btn btn-primary" id="modal-prompt-btn-ok">Aceptar</button>
     </div>
+  </div>
+</div>
+
+<!-- Modal: Mi Cuenta y Seguridad -->
+<div class="modal-backdrop modal-dialog-backdrop" id="modal-my-account" style="display: none; z-index: 2220;" role="dialog" aria-modal="true" aria-labelledby="modal-my-account-title">
+  <div class="modal-box modal-dialog-box modal-card" style="max-width: 560px; width: calc(100% - 24px); max-height: 92vh; max-height: 92dvh; display: flex; flex-direction: column;">
+    <div class="modal-header" style="padding: 16px 20px; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center;">
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent-primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <h3 id="modal-my-account-title" style="font-size: 1.05rem; font-weight: 600; color: var(--text-main); margin: 0;" data-i18n="my_account.title">Mi Cuenta y Seguridad</h3>
+      </div>
+      <button class="action-icon-btn" id="btn-my-account-close" type="button" aria-label="Cerrar" data-i18n-aria-label="modal.close">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+
+    <div class="modal-body" style="padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 18px;">
+      <div style="padding: 10px 14px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-input);">
+        <div style="font-size: 0.72rem; color: var(--text-dim); margin-bottom: 2px;" data-i18n="my_account.username_label">Nombre de usuario</div>
+        <div id="my-account-username" style="font-size: 0.96rem; font-weight: 700; color: var(--text-main); font-family: var(--font-mono);">-</div>
+      </div>
+
+      <form id="my-account-profile-form" autocomplete="off" style="padding: 14px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-input); display: flex; flex-direction: column; gap: 10px;">
+        <div style="font-size: 0.88rem; font-weight: 600; color: var(--text-main);" data-i18n="my_account.profile_title">Información personal</div>
+        <div id="my-account-profile-error" style="display: none; padding: 8px 10px; border-radius: 6px; background: rgba(212, 91, 91, 0.12); border: 1px solid rgba(212, 91, 91, 0.4); color: #f8a5a5; font-size: 0.8rem; white-space: pre-line;"></div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label for="my-account-display-name" style="display: block; font-size: 0.76rem; color: var(--text-muted); margin-bottom: 4px;" data-i18n="my_account.display_name">Nombre completo</label>
+            <input type="text" id="my-account-display-name" class="form-input" maxlength="64" placeholder="Tu nombre" data-i18n-placeholder="my_account.display_name_placeholder" style="width: 100%; box-sizing: border-box;">
+          </div>
+          <div class="form-group" style="margin-bottom: 0;">
+            <label for="my-account-email" style="display: block; font-size: 0.76rem; color: var(--text-muted); margin-bottom: 4px;" data-i18n="my_account.email">Correo electrónico</label>
+            <input type="email" id="my-account-email" class="form-input" maxlength="160" placeholder="correo@ejemplo.com" data-i18n-placeholder="my_account.email_placeholder" style="width: 100%; box-sizing: border-box;">
+          </div>
+        </div>
+        <div class="form-group" style="margin-bottom: 0;">
+          <label for="my-account-contact" style="display: block; font-size: 0.76rem; color: var(--text-muted); margin-bottom: 4px;" data-i18n="my_account.contact">Teléfono / WhatsApp / Discord</label>
+          <input type="text" id="my-account-contact" class="form-input" maxlength="80" placeholder="+593 ... / Discord" data-i18n-placeholder="my_account.contact_placeholder" style="width: 100%; box-sizing: border-box;">
+        </div>
+        <div style="display: flex; justify-content: flex-end; margin-top: 2px;">
+          <button type="submit" class="btn btn-primary" id="btn-my-account-profile-save" data-i18n="my_account.profile_save" style="padding: 7px 14px; font-size: 0.82rem;">Guardar perfil</button>
+        </div>
+      </form>
+
+      <form id="my-account-pwd-form" autocomplete="off" style="padding: 14px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-input); display: flex; flex-direction: column; gap: 10px;">
+        <div style="font-size: 0.88rem; font-weight: 600; color: var(--text-main);" data-i18n="my_account.pwd_title">Cambiar contraseña</div>
+        <div id="my-account-pwd-error" style="display: none; padding: 8px 10px; border-radius: 6px; background: rgba(212, 91, 91, 0.12); border: 1px solid rgba(212, 91, 91, 0.4); color: #f8a5a5; font-size: 0.8rem; white-space: pre-line;"></div>
+        <div class="form-group" style="margin-bottom: 0;">
+          <label for="my-account-pwd-current" style="display: block; font-size: 0.76rem; color: var(--text-muted); margin-bottom: 4px;" data-i18n="my_account.pwd_current">Contraseña actual</label>
+          <input type="password" id="my-account-pwd-current" class="form-input" autocomplete="current-password" required style="width: 100%; box-sizing: border-box;">
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label for="my-account-pwd-new" style="display: block; font-size: 0.76rem; color: var(--text-muted); margin-bottom: 4px;" data-i18n="my_account.pwd_new">Nueva contraseña</label>
+            <input type="password" id="my-account-pwd-new" class="form-input" autocomplete="new-password" minlength="8" required style="width: 100%; box-sizing: border-box;">
+          </div>
+          <div class="form-group" style="margin-bottom: 0;">
+            <label for="my-account-pwd-confirm" style="display: block; font-size: 0.76rem; color: var(--text-muted); margin-bottom: 4px;" data-i18n="my_account.pwd_confirm">Confirmar nueva</label>
+            <input type="password" id="my-account-pwd-confirm" class="form-input" autocomplete="new-password" minlength="8" required style="width: 100%; box-sizing: border-box;">
+          </div>
+        </div>
+        <div style="display: flex; justify-content: flex-end; margin-top: 2px;">
+          <button type="submit" class="btn btn-primary" id="btn-my-account-pwd-save" data-i18n="my_account.pwd_save" style="padding: 7px 14px; font-size: 0.82rem;">Actualizar contraseña</button>
+        </div>
+      </form>
+
+      <div style="padding: 14px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-input); display: flex; flex-direction: column; gap: 10px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+          <div style="font-size: 0.88rem; font-weight: 600; color: var(--text-main);" data-i18n="my_account.2fa_title">Autenticación en dos pasos (2FA / TOTP)</div>
+          <span id="my-account-2fa-status" style="font-size: 0.76rem; font-weight: 600; color: var(--text-muted);" data-i18n="my_account.2fa_disabled">Desactivado</span>
+        </div>
+        <div id="my-account-2fa-error" style="display: none; padding: 8px 10px; border-radius: 6px; background: rgba(212, 91, 91, 0.12); border: 1px solid rgba(212, 91, 91, 0.4); color: #f8a5a5; font-size: 0.8rem; white-space: pre-line;"></div>
+        <div id="my-account-2fa-idle" style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="btn btn-outline" id="btn-my-account-2fa-start" data-i18n="my_account.2fa_start" style="padding: 7px 14px; font-size: 0.82rem;">Activar 2FA</button>
+        </div>
+        <div id="my-account-2fa-setup-box" style="display: none; flex-direction: column; gap: 10px; padding: 12px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-subtle);">
+          <div style="font-size: 0.8rem; color: var(--text-muted);" data-i18n="my_account.2fa_scan_hint">Escanea el código QR con Google Authenticator, Authy o Bitwarden, o ingresa el secreto manualmente:</div>
+          <div style="display: flex; gap: 14px; align-items: center; flex-wrap: wrap;">
+            <img id="my-account-2fa-qr" alt="Código QR 2FA" style="width: 136px; height: 136px; border-radius: 6px; background: #fff; padding: 4px; display: none;">
+            <div style="flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 8px;">
+              <div>
+                <div style="font-size: 0.72rem; color: var(--text-dim); margin-bottom: 2px;" data-i18n="my_account.2fa_secret_label">Secreto manual (Base32)</div>
+                <code id="my-account-2fa-secret" style="display: block; padding: 6px 8px; border-radius: 6px; background: var(--bg-input); border: 1px solid var(--border-color); font-size: 0.8rem; word-break: break-all; color: var(--text-main);">-</code>
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <input type="text" id="my-account-2fa-code" class="form-input" inputmode="numeric" maxlength="6" placeholder="Código 6 dígitos" data-i18n-placeholder="my_account.2fa_code_placeholder" style="flex: 1; font-family: var(--font-mono); letter-spacing: 0.14em;">
+                <button type="button" class="btn btn-primary" id="btn-my-account-2fa-confirm" data-i18n="my_account.2fa_confirm" style="padding: 7px 12px; font-size: 0.8rem;">Confirmar</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="my-account-2fa-backup-box" style="display: none; flex-direction: column; gap: 8px; padding: 12px; border-radius: 8px; border: 1px solid rgba(63, 185, 80, 0.35); background: rgba(35, 134, 54, 0.1);">
+          <div style="font-size: 0.8rem; font-weight: 600; color: #3fb950;" data-i18n="my_account.2fa_backup_hint">Guarda estos códigos de recuperación (se muestran una sola vez):</div>
+          <div id="my-account-2fa-backup-list" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; font-family: var(--font-mono); font-size: 0.8rem; color: var(--text-main);"></div>
+        </div>
+        <div id="my-account-2fa-active-box" style="display: none; flex-direction: column; gap: 8px;">
+          <div style="font-size: 0.78rem; color: var(--text-muted);" id="my-account-2fa-backup-remaining">2FA activo en tu cuenta.</div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <input type="password" id="my-account-2fa-disable-pwd" class="form-input" placeholder="Tu contraseña o código 2FA" data-i18n-placeholder="my_account.2fa_disable_placeholder" style="flex: 1; min-width: 180px;">
+            <button type="button" class="btn btn-danger" id="btn-my-account-2fa-disable" data-i18n="my_account.2fa_disable" style="padding: 7px 12px; font-size: 0.8rem;">Desactivar 2FA</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="padding: 14px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-input); display: flex; flex-direction: column; gap: 10px;">
+        <div style="font-size: 0.88rem; font-weight: 600; color: var(--text-main);" data-i18n="my_account.passkeys_title">Passkeys (Huella, Face ID, Llave de seguridad)</div>
+        <div id="my-account-passkey-error" style="display: none; padding: 8px 10px; border-radius: 6px; background: rgba(212, 91, 91, 0.12); border: 1px solid rgba(212, 91, 91, 0.4); color: #f8a5a5; font-size: 0.8rem; white-space: pre-line;"></div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <input type="text" id="my-account-passkey-name" class="form-input" maxlength="64" placeholder="Nombre (ej: Windows Hello, Bitwarden)" data-i18n-placeholder="my_account.passkey_name_placeholder" style="flex: 1; min-width: 180px;">
+          <button type="button" class="btn btn-outline" id="btn-my-account-passkey-register" data-i18n="my_account.passkey_register" style="padding: 7px 14px; font-size: 0.82rem; white-space: nowrap;">+ Registrar Passkey</button>
+        </div>
+        <div id="my-account-passkeys-list" style="display: flex; flex-direction: column; gap: 6px;"></div>
+      </div>
+
+      <div style="padding: 14px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-input); display: flex; flex-direction: column; gap: 10px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <div style="font-size: 0.88rem; font-weight: 600; color: var(--text-main);" data-i18n="my_account.sessions_title">Sesiones e historial de accesos</div>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+            <button type="button" class="btn btn-outline" id="btn-my-account-clear-revoked" data-i18n="my_account.sessions_clear_revoked" style="padding: 5px 10px; font-size: 0.76rem;">Limpiar cerradas</button>
+            <button type="button" class="btn btn-outline" id="btn-my-account-revoke-others" data-i18n="my_account.sessions_revoke_others" style="padding: 5px 10px; font-size: 0.76rem;">Cerrar otras sesiones</button>
+          </div>
+        </div>
+        <div id="my-account-sessions-list" style="display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; padding-right: 4px;"></div>
+      </div>
+    </div>
+
+    <div class="modal-footer" style="padding: 12px 20px; border-top: 1px solid var(--border-color); display: flex; justify-content: flex-end;">
+      <button type="button" class="btn btn-outline" id="btn-my-account-cancel" data-i18n="modal.close">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Crear Nuevo Servidor Palworld -->
+<div class="modal-backdrop modal-dialog-backdrop" id="modal-add-instance" style="display: none; z-index: 2230;" role="dialog" aria-modal="true" aria-labelledby="modal-add-instance-title">
+  <div class="modal-box modal-dialog-box modal-card" style="max-width: 540px; width: calc(100% - 24px);">
+    <div class="modal-header" style="padding: 16px 20px; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center;">
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <div style="width: 36px; height: 36px; border-radius: 8px; background: rgba(56, 139, 253, 0.15); border: 1px solid rgba(56, 139, 253, 0.3); display: flex; align-items: center; justify-content: center;">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent-info)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/></svg>
+        </div>
+        <h3 id="modal-add-instance-title" style="font-size: 1.05rem; font-weight: 600; color: var(--text-main); margin: 0;" data-i18n="hub.modal_add_title">Crear Nuevo Servidor Palworld</h3>
+      </div>
+      <button class="action-icon-btn" type="button" onclick="window.PwHub && window.PwHub.closeAddInstanceModal()" aria-label="Cerrar" data-i18n-aria-label="modal.close">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+
+    <form id="form-add-instance" onsubmit="window.PwHub && window.PwHub.submitAddInstance(event)">
+      <div class="modal-body" style="padding: 20px; display: flex; flex-direction: column; gap: 14px;">
+        <div class="form-group" style="margin-bottom: 0;">
+          <label class="form-label" for="add-inst-name" style="font-size: 0.82rem;" data-i18n="hub.field_name">Nombre del Servidor:</label>
+          <input type="text" id="add-inst-name" class="form-input" placeholder="ej: Palpagos PvE" data-i18n-placeholder="hub.field_name_placeholder" style="font-size: 0.88rem;" required>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" for="add-inst-port" style="font-size: 0.82rem;" data-i18n="hub.field_game_port">Puerto Juego (UDP):</label>
+            <input type="number" id="add-inst-port" class="form-input" value="8211" min="1" max="65535" style="font-size: 0.88rem;" required>
+          </div>
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" for="add-inst-players" style="font-size: 0.82rem;" data-i18n="hub.field_max_players">Jugadores Máximos:</label>
+            <input type="number" id="add-inst-players" class="form-input" value="32" min="1" max="500" style="font-size: 0.88rem;" required>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-bottom: 0;">
+          <label class="form-label" for="add-inst-public-address" style="font-size: 0.82rem; display: block; margin-bottom: 4px;" data-i18n="hub.field_public_addr">Dominio / IP Pública — Playit.gg (UDP):</label>
+          <input type="text" id="add-inst-public-address" class="form-input" placeholder="ej: mi-servidor.at.ply.gg:19821" data-i18n-placeholder="hub.field_public_addr_placeholder" style="font-size: 0.84rem; font-family: var(--font-mono); width: 100%;">
+          <small style="color: var(--text-dim); font-size: 0.71rem; display: block; margin-top: 4px;" data-i18n="hub.field_public_addr_hint">
+            Opcional: dominio o IP:puerto público asignado por tu túnel UDP Playit.gg para conectar directamente a Palworld (8211/udp).
+          </small>
+        </div>
+      </div>
+
+      <div class="modal-footer" style="padding: 14px 20px; border-top: 1px solid var(--border-color); display: flex; justify-content: flex-end; gap: 10px;">
+        <button type="button" class="btn btn-outline" onclick="window.PwHub && window.PwHub.closeAddInstanceModal()" data-i18n="modal.cancel">Cancelar</button>
+        <button type="submit" class="btn btn-primary" id="btn-add-inst-submit" data-i18n="hub.btn_create_server">Crear Servidor</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal: Editar Servidor Palworld -->
+<div class="modal-backdrop modal-dialog-backdrop" id="modal-edit-instance" style="display: none; z-index: 2240;" role="dialog" aria-modal="true" aria-labelledby="modal-edit-instance-title">
+  <div class="modal-box modal-dialog-box modal-card" style="max-width: 540px; width: calc(100% - 24px);">
+    <div class="modal-header" style="padding: 16px 20px; border-bottom: 1px solid var(--border-color); display: flex; align-items: center; justify-content: space-between;">
+      <h3 id="modal-edit-instance-title" style="margin: 0; font-size: 1.05rem; font-weight: 700; color: var(--text-main);" data-i18n="hub.edit_title">Editar Servidor</h3>
+      <button type="button" class="action-icon-btn" onclick="window.PwHub && window.PwHub.closeEditModal()" aria-label="Cerrar">✕</button>
+    </div>
+    <form id="form-edit-instance" style="padding: 20px; display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 160px); overflow-y: auto;">
+      <input type="hidden" id="edit-inst-id">
+
+      <div class="form-group" style="margin-bottom: 0;">
+        <label class="form-label" for="edit-inst-name" data-i18n="hub.field_name" style="font-size: 0.82rem; display: block; margin-bottom: 6px;">Nombre del Servidor:</label>
+        <input type="text" class="form-input" id="edit-inst-name" placeholder="ej: Palpagos PvE" data-i18n-placeholder="hub.field_name_placeholder" style="width: 100%; font-size: 0.88rem;" required>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px;">
+        <div class="form-group" style="margin-bottom: 0;">
+          <label class="form-label" for="edit-inst-server-port" data-i18n="hub.field_game_port" style="font-size: 0.82rem; display: block; margin-bottom: 6px;">Puerto Juego (UDP):</label>
+          <input type="number" class="form-input" id="edit-inst-server-port" style="width: 100%; font-size: 0.88rem;" min="1" max="65535" required>
+        </div>
+        <div class="form-group" style="margin-bottom: 0;">
+          <label class="form-label" for="edit-inst-max-players" data-i18n="hub.field_max_players" style="font-size: 0.82rem; display: block; margin-bottom: 6px;">Jugadores Máximos:</label>
+          <input type="number" class="form-input" id="edit-inst-max-players" style="width: 100%; font-size: 0.88rem;" min="1" max="500" required>
+        </div>
+      </div>
+
+      <div class="form-group" style="margin-bottom: 0;">
+        <label class="form-label" for="edit-inst-public-address" data-i18n="hub.field_public_addr" style="font-size: 0.82rem; display: block; margin-bottom: 6px;">Dominio / IP Pública — Playit.gg (UDP):</label>
+        <input type="text" class="form-input" id="edit-inst-public-address" style="width: 100%; font-family: var(--font-mono); font-size: 0.84rem;" placeholder="ej: mi-servidor.at.ply.gg:19821" data-i18n-placeholder="hub.field_public_addr_placeholder">
+        <div style="font-size: 0.72rem; color: var(--text-dim); margin-top: 4px; line-height: 1.35;" data-i18n="hub.edit_public_addr_hint">IP pública o túnel Playit.gg (host:puerto) para conectar en Palworld y mostrar en el Hub, barra lateral y Discord.</div>
+      </div>
+
+      <details style="border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-card); padding: 8px 12px;">
+        <summary style="cursor: pointer; font-size: 0.78rem; font-weight: 600; color: var(--accent-info); user-select: none;">
+          Guía rápida: puertos para IP directa o túnel Playit.gg
+        </summary>
+        <div style="margin-top: 10px; display: flex; flex-direction: column; gap: 8px; font-size: 0.75rem; color: var(--text-muted); line-height: 1.45;">
+          <div><strong style="color: var(--text-main);">Si usas Playit.gg:</strong> en Palworld los jugadores se conectan directamente por <strong>IP:puerto</strong> o <strong>dominio:puerto</strong>. Crea un túnel <strong>UDP</strong> apuntando al <strong>Puerto Juego (8211/udp)</strong> y pega aquí la dirección asignada (ej. <code>mi-servidor.at.ply.gg:19821</code>).</div>
+          <div style="margin-top: 2px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-main); padding: 8px 10px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
+              <span style="font-size: 0.72rem; font-weight: 600; color: var(--text-dim);">Puertos Docker Compose (Palworld):</span>
+              <button type="button" class="btn btn-outline" id="btn-copy-playit-ports" style="padding: 2px 8px; font-size: 0.72rem;">Copiar</button>
+            </div>
+            <pre id="edit-playit-compose-snippet" style="margin: 0; font-family: var(--font-mono); font-size: 0.74rem; color: var(--text-main); white-space: pre-wrap; user-select: all;"></pre>
+          </div>
+        </div>
+      </details>
+
+      <div style="display: flex; gap: 10px; justify-content: flex-end; padding-top: 4px;">
+        <button type="submit" class="btn btn-primary" id="btn-edit-inst-save" data-i18n="btn.save">Guardar</button>
+        <button type="button" class="btn btn-outline" onclick="window.PwHub && window.PwHub.closeEditModal()" data-i18n="btn.cancel">Cancelar</button>
+      </div>
+    </form>
   </div>
 </div>
 

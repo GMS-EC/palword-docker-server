@@ -5,11 +5,11 @@
 
 {% block content %}
 <div class="login-page-wrapper">
-  <div class="dockraft-login-card" id="login-card" data-lockout="{{ cooldown_seconds or 0 }}" data-locked="{{ 'true' if is_locked else 'false' }}" data-expired="{{ 'true' if session_expired else 'false' }}">
+  <div class="palworld-login-card" id="login-card" data-lockout="{{ cooldown_seconds or 0 }}" data-locked="{{ 'true' if is_locked else 'false' }}" data-expired="{{ 'true' if session_expired else 'false' }}">
     <div class="login-brand-header">
-      <img src="/static/img/logo.png" alt="Palworld Logo" class="dockraft-login-logo-img">
-      <h1 class="dockraft-brand-title">Palworld Server Manager</h1>
-      <p class="dockraft-brand-subtitle" data-i18n="login_subtitle">Panel de Control Web &middot; Docker Edition</p>
+      <img src="/static/img/logo.svg" alt="Palworld Logo" class="palworld-login-logo-img">
+      <h1 class="palworld-brand-title">Palworld Server Manager</h1>
+      <p class="palworld-brand-subtitle" data-i18n="login_subtitle">Panel de Control Web &middot; Docker Edition</p>
     </div>
 
     <!-- Session Expired Alert Badge -->
@@ -109,5 +109,12 @@
 {% endblock %}
 
 {% block scripts %}
+<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    if (window.I18n && typeof window.I18n.init === 'function') {
+      window.I18n.init();
+    }
+  });
+</script>
 <script src="/static/js/login.js?v={{ app_version }}&_t={{ asset_v }}"></script>
 {% endblock %}

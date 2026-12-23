@@ -16,7 +16,7 @@ const Installer = {
     if (this.eventsSetup) return;
     this.eventsSetup = true;
 
-    window.addEventListener('dockraft:language_changed', () => {
+    window.addEventListener('palworld:language_changed', () => {
       if (typeof App === 'undefined' || App.activeTab === 'installer') {
         this.refreshStatus();
       }

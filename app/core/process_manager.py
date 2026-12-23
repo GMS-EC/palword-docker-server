@@ -33,6 +33,8 @@ class ProcessManager:
         self._intentional_stop: bool = False
         self._server_up_detected: bool = False
         self._is_simulation: bool = False
+        self._proc_scan_cache: List[psutil.Process] = []
+        self._proc_scan_ts: float = 0.0
 
     def is_installed(self) -> bool:
         """Verifica si los binarios del servidor de Palworld están instalados."""
@@ -40,8 +42,12 @@ class ProcessManager:
         shipping_bin = settings.palworld_data_dir / "Pal" / "Binaries" / "Linux" / "PalServer-Linux-Shipping"
         return server_sh.exists() or shipping_bin.exists()
 
-    def _get_all_pal_processes(self) -> List[psutil.Process]:
+    def _get_all_pal_processes(self, *, force_refresh: bool = False) -> List[psutil.Process]:
         """Obtiene todos los objetos psutil.Process activos pertenecientes al servidor de Palworld y sus subprocesos."""
+        now_mono = time.monotonic()
+        if not force_refresh and self._proc_scan_ts > 0.0 and (now_mono - self._proc_scan_ts) < 1.0:
+            return list(self._proc_scan_cache)
+
         found_procs: Dict[int, psutil.Process] = {}
 
         # 1. Proceso principal manejado y su árbol completo de hijos
@@ -95,7 +101,10 @@ class ProcessManager:
         except Exception:
             pass
 
-        return list(found_procs.values())
+        result = list(found_procs.values())
+        self._proc_scan_cache = result
+        self._proc_scan_ts = time.monotonic()
+        return result
 
     def _is_pal_process_running(self) -> bool:
         """Verifica si existe algún proceso del servidor de Palworld activo en el sistema."""
@@ -121,7 +130,13 @@ class ProcessManager:
 
         return None
 
-    def get_status(self) -> str:
+    def get_status(self, instance_id: Optional[str] = None) -> str:
+        from app.core.instance_registry import resolve_instance_id, resolve_runtime
+        iid = resolve_instance_id(instance_id)
+        if iid != "main":
+            rt = resolve_runtime(iid)
+            return rt.status if rt is not None else "OFFLINE"
+
         if self.status in ("INSTALLING", "STOPPING"):
             return self.status
 

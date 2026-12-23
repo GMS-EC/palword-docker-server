@@ -1,4 +1,4 @@
-// Dockraft Players Management Controller
+// Palworld Players Management Controller
 const Players = {
   playersList: [],
   bannedList: [],
@@ -31,7 +31,7 @@ const Players = {
     }
 
     // Re-render the current tables (no toast, no network) when the language changes
-    window.addEventListener('dockraft:language_changed', () => {
+    window.addEventListener('pw:language_changed', () => {
       const isActive = (typeof App === 'undefined' || App.activeTab === 'players');
       if (isActive && this.loaded && document.getElementById('players-table-body')) {
         this.render();

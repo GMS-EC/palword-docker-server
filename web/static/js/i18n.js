@@ -1,4 +1,4 @@
-// Dockraft Internationalization (i18n) Module
+// Palworld Internationalization (i18n) Module
 const I18n = {
   currentLang: 'es',
 
@@ -558,9 +558,9 @@ const I18n = {
 
   init() {
     // 1. Detect language preference: localStorage > cookie > navigator language > 'es'
-    let saved = localStorage.getItem('dockraft_lang');
+    let saved = localStorage.getItem('pw_panel_lang');
     if (!saved) {
-      const match = document.cookie.match(/(?:^|;\s*)dockraft_lang=([^;]+)/);
+      const match = document.cookie.match(/(?:^|;\s*)pw_panel_lang=([^;]+)/);
       if (match) saved = match[1];
     }
     if (!saved && navigator.language && navigator.language.startsWith('en')) {
@@ -599,11 +599,15 @@ const I18n = {
     }
   },
 
+  toggleLang() {
+    return this.toggleLanguage();
+  },
+
   setLanguage(lang) {
     if (lang !== 'es' && lang !== 'en') lang = 'es';
     this.currentLang = lang;
-    localStorage.setItem('dockraft_lang', lang);
-    document.cookie = `dockraft_lang=${lang}; path=/; max-age=31536000; SameSite=Lax`;
+    localStorage.setItem('pw_panel_lang', lang);
+    document.cookie = `pw_panel_lang=${lang}; path=/; max-age=31536000; SameSite=Lax`;
     this.applyLanguage(lang, true);
   },
 
@@ -650,7 +654,8 @@ const I18n = {
     this.translateKnownElements(dict);
 
     if (triggerEvent) {
-      window.dispatchEvent(new CustomEvent('dockraft:language_changed', { detail: { lang } }));
+      window.dispatchEvent(new CustomEvent('pw:language_changed', { detail: { lang } }));
+      window.dispatchEvent(new CustomEvent('pw:language_changed', { detail: { lang } }));
     }
   },
 
@@ -744,7 +749,7 @@ const I18n = {
     if (footerCopy) footerCopy.textContent = dict.footer_copyright;
 
     // Login page elements
-    const loginSubtitle = document.querySelector('.dockraft-brand-subtitle');
+    const loginSubtitle = document.querySelector('.palworld-brand-subtitle');
     if (loginSubtitle) loginSubtitle.textContent = dict.login_subtitle;
     const btnLogin = document.getElementById('btn-login-submit');
     if (btnLogin && !btnLogin.disabled) {
@@ -786,6 +791,8 @@ const I18n = {
     return parts.slice(0, -1).join(', ') + andWord + parts[parts.length - 1];
   }
 };
+
+window.I18n = I18n;
 
 // Initialize on DOM Ready
 if (document.readyState === 'loading') {

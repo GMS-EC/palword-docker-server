@@ -1,4 +1,4 @@
-// Dockraft Metrics & Telemetry Tab i18n (ES/EN)
+// Palworld Metrics & Telemetry Tab i18n (ES/EN)
 (function () {
   if (typeof I18n === 'undefined') return;
   I18n.registerModule({
@@ -13,11 +13,14 @@
     t_metric_kpi_disk: 'Espacio en Disco',
     t_metric_kpi_players: 'Jugadores Online',
     t_metric_kpi_uptime: 'Tiempo Activo',
+    t_metric_kpi_tps: 'Rendimiento TPS',
     t_metric_peak: 'Pico:',
     t_metric_avg: 'Media:',
     t_metric_assigned: 'Asignada:',
     t_metric_disk_limit: 'Límite:',
     t_metric_disk_free: 'Libres:',
+    t_metric_disk_unlimited: 'Sin límite',
+    t_metric_record: 'Pico de Sesión:',
     t_metric_status: 'Estado:',
     t_metric_chart_title: 'Historial de Rendimiento',
     t_metric_legend_cpu: 'CPU %',

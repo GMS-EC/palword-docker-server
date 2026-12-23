@@ -1,4 +1,4 @@
-// Dockraft File Manager Script
+// Palworld File Manager Script
 const Files = {
   currentPath: '',
   activeEditingPath: '',
@@ -24,7 +24,7 @@ const Files = {
 
     // Restore path from sessionStorage if available
     try {
-      const savedPath = sessionStorage.getItem('dockraft_files_current_path');
+      const savedPath = sessionStorage.getItem('palworld_files_current_path');
       if (savedPath) this.currentPath = savedPath;
     } catch (_) {}
 
@@ -50,7 +50,7 @@ const Files = {
     }, true);
 
     // Re-render the current listing (translated) when the UI language changes
-    window.addEventListener('dockraft:language_changed', () => {
+    window.addEventListener('pw:language_changed', () => {
       if ((typeof App === 'undefined' || App.activeTab === 'files') && document.getElementById('files-table-body')) {
         this.loadDirectory(this.currentPath, { silent: true });
       }
@@ -132,7 +132,7 @@ const Files = {
       path = this.currentPath || '';
       if (!path) {
         try {
-          path = sessionStorage.getItem('dockraft_files_current_path') || '';
+          path = sessionStorage.getItem('palworld_files_current_path') || '';
         } catch (_) {}
       }
     }
@@ -144,7 +144,7 @@ const Files = {
     }
     this.currentPath = path;
     try {
-      sessionStorage.setItem('dockraft_files_current_path', path);
+      sessionStorage.setItem('palworld_files_current_path', path);
     } catch (_) {}
 
     this.selectedPaths.clear();
@@ -501,7 +501,7 @@ const Files = {
   async bulkCompress() {
     if (this.selectedPaths.size === 0) return;
     const count = this.selectedPaths.size;
-    const defaultName = (this.currentPath ? this.currentPath.split('/').pop() : 'dockraft') + '_bundle.zip';
+    const defaultName = (this.currentPath ? this.currentPath.split('/').pop() : 'palworld') + '_bundle.zip';
 
     const archiveName = await App.prompt({
       title: this.tr('t_file_bulk_compress', 'Comprimir ZIP'),

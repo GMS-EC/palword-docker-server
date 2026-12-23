@@ -45,7 +45,7 @@ jobs:
           
           # Match ## [1.0.0] or ## [v1.0.0]
           m = re.search(r'^##\s*\[v?([0-9]+\.[0-9]+\.[0-9]+[^\]]*)\]', content, re.MULTILINE)
-          ver = m.group(1).strip() if m else '1.0.0'
+          ver = m.group(1).strip() if m else '2.0.0'
           tag = f'v{ver}'
           
           # Extract body of the top-most release
@@ -69,7 +69,7 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] || echo "${{ github.event.head_commit.message }}" | grep -qi "\[release\]"; then
             echo "Release publish requested."
             echo "should_release=true" >> $GITHUB_OUTPUT
-            if git ls-remote --tags origin "refs/tags/$TAG" | grep -q "$TAG"; then
+            if git ls-remote --tags origin "refs/tags/$TAG" | grep -q "refs/tags/${TAG}$"; then
               echo "Tag $TAG exists on remote."
               echo "tag_created=false" >> $GITHUB_OUTPUT
             else

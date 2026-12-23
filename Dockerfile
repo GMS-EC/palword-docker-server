@@ -2,7 +2,7 @@
 FROM cm2network/steamcmd:root
 
 LABEL org.opencontainers.image.title="Palworld Dedicated Server with Web Management Panel" \
-      org.opencontainers.image.description="Palworld Dedicated Server Docker container with automated backups, REST API, RCON, and Dockraft Web UI" \
+      org.opencontainers.image.description="Palworld Dedicated Server Docker container with automated backups, REST API, RCON, and Web UI" \
       maintainer="GMS-EC"
 
 # Install system dependencies & Python 3 for Palworld Server Manager
@@ -45,8 +45,9 @@ RUN mkdir -p /home/steam/steamcmd/palworld /home/steam/palworld-backups /app/dat
 # Setup Palworld Server Manager Web Panel
 WORKDIR /app
 COPY requirements.txt /app/
-RUN pip3 install --no-cache-dir --break-system-packages -r /app/requirements.txt || \
-    pip3 install --no-cache-dir -r /app/requirements.txt
+RUN (python3 -m pip install --no-cache-dir --break-system-packages --upgrade pip || python3 -m pip install --no-cache-dir --upgrade pip || true) && \
+    (pip3 install --no-cache-dir --break-system-packages -r /app/requirements.txt || \
+    pip3 install --no-cache-dir -r /app/requirements.txt)
 
 COPY app/ /app/app/
 COPY web/ /app/web/

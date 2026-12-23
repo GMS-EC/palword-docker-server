@@ -1,43 +1,220 @@
-import os
-import time
-import json
-import asyncio
-import logging
-import platform
-import psutil
-from pathlib import Path
-from contextlib import asynccontextmanager
-from typing import Dict, Any, Optional, List
+"""Aplicación principal FastAPI de Palworld Server Manager."""
 
+import asyncio
+import json
+import logging
+import os
+import platform
+import time
+from contextlib import asynccontextmanager
+from http.cookies import SimpleCookie
+from typing import Any, Dict, List, Optional
+from urllib.parse import parse_qs
+
+import psutil
 from fastapi import (
-    FastAPI, WebSocket, WebSocketDisconnect, Depends,
-    HTTPException, Request, Response, Form, status,
-    UploadFile, File, Query
+    Depends,
+    FastAPI,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
 )
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, HTMLResponse
-from fastapi.templating import Jinja2Templates
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.gzip import GZipMiddleware
-from pydantic import BaseModel
 
-from app.config import settings, BASE_DIR
-from app.core.security import (
-    create_session_token, verify_session_token, verify_admin_credentials, is_authenticated,
-    require_auth, check_login_rate_limit, record_failed_login, reset_failed_login,
-    SESSION_COOKIE_NAME, get_client_ip
+from app.config import BASE_DIR, get_app_version, settings
+from app.core.activity_manager import activity_manager
+from app.core.database import db
+from app.core.diagnostic_manager import diagnostic_manager
+from app.core.instance_context import (
+    DEFAULT_INSTANCE_ID,
+    get_current_instance_id,
+    reset_current_instance_id,
+    sanitize_instance_id,
+    set_current_instance_id,
 )
-from app.core.process_manager import process_manager
-from app.core.pal_api_client import pal_api_client
-from app.core.player_manager import player_manager
+from app.core.instance_registry import instance_registry
 from app.core.metrics_manager import metrics_manager
-from app.core.pal_settings_manager import pal_settings_manager, DEFAULT_PALWORLD_SETTINGS
-from app.core.backup_manager import backup_manager
-from app.core.file_manager import file_manager
+from app.core.mfa import create_mfa_challenge_token
+from app.core.pal_api_client import pal_api_client
+from app.core.pal_settings_manager import pal_settings_manager
+from app.core.player_manager import player_manager
+from app.core.process_manager import process_manager
+from app.core.rbac_manager import WILDCARD_PERMISSION, rbac_manager
+from app.core.security import (
+    SESSION_COOKIE_NAME,
+    SESSION_DURATION_SECONDS,
+    SESSION_TIMEOUT_MINUTES,
+    check_login_rate_limit,
+    create_session_token,
+    get_trusted_client_ip,
+    is_authenticated,
+    is_https_request,
+    record_failed_login,
+    require_auth,
+    reset_failed_login,
+    revoke_session_token,
+    verify_admin_credentials,
+)
 from app.core.task_scheduler import task_scheduler
 from app.core.webhook_manager import webhook_manager
-from app.core.activity_manager import activity_manager
-from app.version import get_app_version
+from app.routers import account as account_router
+from app.routers import activity as activity_router
+from app.routers import backups as backups_router
+from app.routers import files as files_router
+from app.routers import instances as instances_router
+from app.routers import notifications as notifications_router
+from app.routers import settings as settings_router
+from app.routers import tasks as tasks_router
+from app.routers import users as users_router
+from app.routers.instances import system_router as instances_system_router
+
+
+class InstanceContextMiddleware:
+    """Middleware ASGI puro para aislar instance_id en HTTP y WebSocket."""
+
+    def __init__(self, app):
+        self.app = app
+
+    @staticmethod
+    def _parse_cookie(cookie_header: str) -> Optional[str]:
+        if not cookie_header:
+            return None
+        cookies = SimpleCookie()
+        try:
+            cookies.load(cookie_header)
+            morsel = cookies.get("pw_instance")
+            if morsel and morsel.value.strip():
+                return morsel.value.strip()
+        except Exception:
+            pass
+        for part in cookie_header.split(";"):
+            if "=" in part:
+                name, val = part.split("=", 1)
+                if name.strip() == "pw_instance" and val.strip():
+                    return val.strip()
+        return None
+
+    @classmethod
+    def _extract_raw_instance_id(cls, scope: Dict[str, Any]) -> Optional[str]:
+        cookie_parts: List[str] = []
+        for key_bytes, val_bytes in scope.get("headers") or ():
+            key = key_bytes.decode("latin-1").lower()
+            if key == "x-pw-instance":
+                val = val_bytes.decode("latin-1").strip()
+                if val:
+                    return val
+            elif key == "cookie":
+                cval = val_bytes.decode("latin-1").strip()
+                if cval:
+                    cookie_parts.append(cval)
+
+        query_bytes = scope.get("query_string") or b""
+        if query_bytes:
+            parsed_qs = parse_qs(query_bytes.decode("latin-1"), keep_blank_values=False)
+            vals = parsed_qs.get("instance")
+            if vals and vals[0].strip():
+                return vals[0].strip()
+
+        return cls._parse_cookie("; ".join(cookie_parts)) if cookie_parts else None
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        iid = sanitize_instance_id(self._extract_raw_instance_id(scope), default=DEFAULT_INSTANCE_ID)
+        token = set_current_instance_id(iid)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            reset_current_instance_id(token)
+
+
+class AppTrafficMiddleware:
+    """Contabiliza bytes HTTP/WS propios del panel en memoria sin tocar SQLite."""
+
+    def __init__(self, app):
+        self.app = app
+
+    @staticmethod
+    def _estimate_request_head_bytes(scope: Dict[str, Any]) -> int:
+        total = len(str(scope.get("method") or "GET")) + len(str(scope.get("path") or "/")) + 12
+        qs = scope.get("query_string") or b""
+        if qs:
+            total += len(qs) + 1
+        for k, v in scope.get("headers") or ():
+            total += len(k) + len(v) + 4
+        return total
+
+    @staticmethod
+    def _estimate_response_head_bytes(message: Dict[str, Any]) -> int:
+        total = 17
+        for k, v in message.get("headers") or ():
+            total += len(k) + len(v) + 4
+        return total
+
+    async def __call__(self, scope, receive, send):
+        scope_type = scope.get("type")
+        if scope_type == "http":
+            rx_acc = self._estimate_request_head_bytes(scope)
+            tx_acc = 0
+
+            async def counting_receive():
+                nonlocal rx_acc
+                msg = await receive()
+                if msg.get("type") == "http.request" and msg.get("body"):
+                    rx_acc += len(msg["body"])
+                return msg
+
+            async def counting_send(msg):
+                nonlocal tx_acc
+                mtype = msg.get("type")
+                if mtype == "http.response.start":
+                    tx_acc += self._estimate_response_head_bytes(msg)
+                elif mtype == "http.response.body" and msg.get("body"):
+                    tx_acc += len(msg["body"])
+                await send(msg)
+
+            try:
+                await self.app(scope, counting_receive, counting_send)
+            finally:
+                metrics_manager.record_app_traffic(rx_bytes=rx_acc, tx_bytes=tx_acc)
+            return
+
+        if scope_type == "websocket":
+            metrics_manager.record_app_traffic(rx_bytes=self._estimate_request_head_bytes(scope), tx_bytes=0)
+
+            async def ws_receive():
+                msg = await receive()
+                if msg.get("type") == "websocket.receive":
+                    raw = msg.get("bytes")
+                    if raw is not None:
+                        metrics_manager.record_app_traffic(rx_bytes=len(raw))
+                    elif msg.get("text"):
+                        metrics_manager.record_app_traffic(rx_bytes=len(msg["text"].encode("utf-8")))
+                return msg
+
+            async def ws_send(msg):
+                if msg.get("type") == "websocket.send":
+                    raw = msg.get("bytes")
+                    if raw is not None:
+                        metrics_manager.record_app_traffic(tx_bytes=len(raw))
+                    elif msg.get("text"):
+                        metrics_manager.record_app_traffic(tx_bytes=len(msg["text"].encode("utf-8")))
+                await send(msg)
+
+            await self.app(scope, ws_receive, ws_send)
+            return
+
+        await self.app(scope, receive, send)
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -47,27 +224,241 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-        if request.url.scheme == "https":
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' https://fonts.gstatic.com data:; "
+            "img-src 'self' data: https:; "
+            "connect-src 'self' ws: wss:; "
+            "frame-ancestors 'none'; "
+            "base-uri 'self'"
+        )
+        if is_https_request(request):
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         if request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-cache, must-revalidate"
         return response
 
 
+class RbacMiddleware:
+    """Middleware ASGI default-deny para /api/* y /ws/* con bypass público previo a SQLite."""
+
+    PUBLIC_PATHS = frozenset({
+        "/health",
+        "/login",
+        "/logout",
+        "/manifest.json",
+        "/sw.js",
+        "/api/version",
+        "/api/auth/status",
+        "/api/auth/login",
+        "/api/auth/logout",
+        "/api/auth/logout-revoke",
+        "/api/auth/login/2fa",
+        "/api/auth/passkeys/login/options",
+        "/api/auth/passkeys/login/verify",
+    })
+    AUTH_ONLY_API_PATHS = frozenset({
+        "/api/auth/me",
+        "/api/auth/profile",
+        "/api/auth/sessions",
+        "/api/auth/sessions/revoke-others",
+        "/api/auth/refresh",
+        "/api/auth/2fa/status",
+        "/api/auth/2fa/setup",
+        "/api/auth/2fa/confirm",
+        "/api/auth/2fa/disable",
+        "/api/auth/passkeys",
+        "/api/permissions",
+        "/api/instances",
+    })
+
+    def __init__(self, app):
+        self.app = app
+
+    @staticmethod
+    def _extract_token(scope: Dict[str, Any]) -> Optional[str]:
+        cookie_parts: List[str] = []
+        bearer: Optional[str] = None
+        for kb, vb in scope.get("headers") or ():
+            k = kb.decode("latin-1").lower()
+            if k == "cookie":
+                cookie_parts.append(vb.decode("latin-1").strip())
+            elif k == "authorization":
+                aval = vb.decode("latin-1").strip()
+                if aval.startswith("Bearer "):
+                    bearer = aval.split(" ", 1)[1].strip()
+        if cookie_parts:
+            c_hdr = "; ".join(cookie_parts)
+            cookies = SimpleCookie()
+            try:
+                cookies.load(c_hdr)
+                m = cookies.get(SESSION_COOKIE_NAME)
+                if m and m.value.strip():
+                    return m.value.strip()
+            except Exception:
+                pass
+            for part in c_hdr.split(";"):
+                if "=" in part:
+                    n, v = part.split("=", 1)
+                    if n.strip() == SESSION_COOKIE_NAME and v.strip():
+                        return v.strip()
+        return bearer or None
+
+    @staticmethod
+    def _required_permission(method: str, path: str) -> Optional[str]:
+        if path.startswith("/api/users"):
+            return "users.manage"
+        if path.startswith("/api/roles"):
+            return "roles.manage"
+        if path.startswith("/api/system/db/backup"):
+            return "system.backup"
+        if path.startswith("/api/notifications"):
+            return "settings"
+        if path.startswith("/api/instances"):
+            return "instances"
+        if path.startswith("/api/files"):
+            return "files"
+        if path.startswith("/api/backups"):
+            return "backups"
+        if path.startswith("/api/tasks"):
+            return "tasks"
+        if path.startswith("/api/mods"):
+            return "mods"
+        if path.startswith(("/api/settings", "/api/config", "/api/webhooks", "/api/server/properties")):
+            return "settings"
+        if path.startswith(("/api/activity", "/api/diagnostics")):
+            return "logs"
+        if path.startswith("/api/players"):
+            return "players"
+        if path.startswith(("/api/server/command", "/api/server/announce")):
+            return "console"
+        if path.startswith("/api/server/install"):
+            return "instances"
+        if path.startswith(("/api/server/start", "/api/server/stop", "/api/server/restart", "/api/server/kill", "/api/server/save")):
+            return "power"
+        if path.startswith(("/api/metrics", "/api/system/monitor", "/api/server/status")):
+            return "logs" if method == "GET" else "power"
+        return "settings"
+
+    @staticmethod
+    async def _send_json_error(send, status_code: int, detail: str) -> None:
+        body = json.dumps({"detail": detail}).encode("utf-8")
+        await send({
+            "type": "http.response.start",
+            "status": status_code,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode("ascii")),
+            ],
+        })
+        await send({"type": "http.response.body", "body": body})
+
+    async def __call__(self, scope, receive, send):
+        scope_type = scope.get("type")
+        if scope_type not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+
+        path = str(scope.get("path") or "/")
+        norm = path.rstrip("/") or "/"
+
+        # Bypass público antes de tocar SQLite
+        if norm.startswith("/static/") or norm in self.PUBLIC_PATHS or norm in ("/", "/api/server/eula"):
+            await self.app(scope, receive, send)
+            return
+
+        if not norm.startswith("/api/") and not norm.startswith("/ws/"):
+            await self.app(scope, receive, send)
+            return
+
+        token = self._extract_token(scope)
+        actor = await asyncio.to_thread(rbac_manager.resolve_session_actor, token)
+        if actor is None:
+            if scope_type == "websocket":
+                await send({"type": "websocket.close", "code": 1008})
+            else:
+                await self._send_json_error(send, 401, "No autorizado. Inicie sesión en el panel.")
+            return
+
+        state = scope.setdefault("state", {})
+        state["rbac_actor"] = actor
+
+        if actor.get("legacy_full_access") or actor.get("user", {}).get("is_owner"):
+            await self.app(scope, receive, send)
+            return
+
+        uid = int(actor["user"]["id"])
+        iid = get_current_instance_id()
+
+        if scope_type == "websocket":
+            allowed = await asyncio.to_thread(rbac_manager.has_permission, uid, "console", iid)
+            if not allowed:
+                await send({"type": "websocket.close", "code": 4403})
+                return
+            await self.app(scope, receive, send)
+            return
+
+        method = str(scope.get("method") or "GET").upper()
+        if norm in self.AUTH_ONLY_API_PATHS and method in ("GET", "PUT", "POST", "DELETE"):
+            if norm != "/api/instances" or method == "GET":
+                await self.app(scope, receive, send)
+                return
+        if norm.startswith(("/api/auth/sessions/", "/api/auth/passkeys/")) and not norm.startswith("/api/auth/passkeys/login"):
+            await self.app(scope, receive, send)
+            return
+
+        req_perm = self._required_permission(method, norm)
+        if req_perm == "system.backup":
+            allowed = await asyncio.to_thread(rbac_manager.has_permission, uid, "system.backup", "*")
+        else:
+            allowed = await asyncio.to_thread(rbac_manager.has_permission, uid, req_perm, iid)
+            if not allowed and req_perm == "logs" and method == "GET":
+                allowed = await asyncio.to_thread(rbac_manager.has_instance_access, uid, iid)
+
+        if not allowed:
+            await self._send_json_error(send, 403, f"Permiso denegado: se requiere '{req_perm}'.")
+            return
+
+        await self.app(scope, receive, send)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Ciclo de vida de la aplicación Palworld Server Manager."""
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
-    )
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
+
+    settings.ensure_persisted_secret_key()
+    db.init_schema()
+    db.migrate_legacy_json(settings)
+    rbac_manager.bootstrap_defaults(settings)
+    settings.reload_runtime_config()
+    webhook_manager.load_config()
+
+    for inst in db.list_instances():
+        try:
+            inst_cfg = inst.get("config") or {}
+            instance_registry.register(inst["id"], {
+                "name": inst["name"],
+                "map": inst["map_name"],
+                "alt_save_dir": inst["alt_save_dir"],
+                "server_port": inst["server_port"],
+                "query_port": inst["query_port"],
+                "rcon_port": inst["rcon_port"],
+                "rest_api_port": inst_cfg.get("rest_api_port", settings.rest_api_port),
+                "public_address": inst_cfg.get("public_address", ""),
+                "public_query_address": inst_cfg.get("public_query_address", ""),
+                "max_players": inst["max_players"],
+                "enabled": inst["enabled"],
+            })
+        except Exception:
+            pass
 
     metrics_manager.start()
     task_scheduler.start_loop()
     player_manager.start_monitor()
 
-    # Si el proceso del servidor ya está corriendo en el host
     if process_manager._is_pal_process_running():
         if await process_manager.is_server_ready():
             process_manager.status = "RUNNING"
@@ -75,16 +466,15 @@ async def lifespan(app: FastAPI):
             process_manager.status = "STARTING"
             asyncio.create_task(process_manager._watch_server_readiness())
 
-    # Autoinicio si el servidor está configurado para ello (por defecto desactivado a menos que se configure en Ajustes o AUTOSTART_SERVER=true)
     autostart_cfg = settings.runtime_config.get(
         "autostart_server",
-        os.getenv("AUTOSTART_SERVER", "false").lower() in ("true", "1", "yes")
+        os.getenv("AUTOSTART_SERVER", "false").lower() in ("true", "1", "yes"),
     )
     if autostart_cfg and process_manager.is_installed():
         async def _autostart():
             await asyncio.sleep(2)
             if process_manager.get_status() == "OFFLINE":
-                activity_manager.log("Servidor", "Inicio automático activado al arrancar Palworld Server Manager")
+                activity_manager.log("Servidor", "Inicio automático activado")
                 await webhook_manager.notify_starting()
                 await process_manager.start_server()
         asyncio.create_task(_autostart())
@@ -97,22 +487,26 @@ async def lifespan(app: FastAPI):
 
     if process_manager._is_pal_process_running():
         try:
-            print("[Palworld Server] Contenedor deteniéndose. Ejecutando guardado seguro (SaveWorld)...")
             await process_manager.stop_server(grace_seconds=15)
-        except Exception as e:
-            print(f"[Palworld Server] Error durante guardado seguro al apagar: {e}")
+        except Exception:
+            pass
     await pal_api_client.rcon.disconnect()
+    db.close()
 
 
 app = FastAPI(
     title="Palworld Server Manager",
     description="Panel de Control Web & API REST para Servidores de Palworld en Docker",
     version=get_app_version(),
-    lifespan=lifespan
+    lifespan=lifespan,
 )
 
+# Orden LIFO: AppTrafficMiddleware queda en la capa más externa
+app.add_middleware(RbacMiddleware)
+app.add_middleware(InstanceContextMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
+app.add_middleware(AppTrafficMiddleware)
 
 static_dir = BASE_DIR / "web" / "static"
 static_dir.mkdir(parents=True, exist_ok=True)
@@ -125,82 +519,41 @@ templates = Jinja2Templates(directory=str(templates_dir))
 START_TIME_TOKEN = str(int(time.time()))
 templates.env.globals["asset_v"] = START_TIME_TOKEN
 templates.env.globals["app_version"] = get_app_version()
+templates.env.globals["get_app_version"] = get_app_version
+
+# Routers modulares
+app.include_router(account_router.router)
+app.include_router(users_router.router)
+app.include_router(notifications_router.router)
+app.include_router(instances_router.router)
+app.include_router(instances_system_router)
+app.include_router(activity_router.router)
+app.include_router(backups_router.router)
+app.include_router(files_router.router)
+app.include_router(tasks_router.router)
+app.include_router(settings_router.router)
 
 
-# --- Modelos Pydantic para Solicitudes ---
 class LoginRequest(BaseModel):
     username: Optional[str] = "admin"
     password: str
 
+
 class ServerCommandRequest(BaseModel):
     command: str
 
+
 class AnnounceRequest(BaseModel):
     message: str
+
 
 class PlayerActionRequest(BaseModel):
     player_id: Optional[str] = None
     player: Optional[str] = None
     reason: Optional[str] = "Acción administrativa"
 
-class FileSaveRequest(BaseModel):
-    path: str
-    content: str
-
-class FolderCreateRequest(BaseModel):
-    path: str
-
-class FileCreateRequest(BaseModel):
-    path: str
-
-class FileRenameRequest(BaseModel):
-    path: str
-    new_name: str
-
-class FileDuplicateRequest(BaseModel):
-    path: str
-
-class FileCompressRequest(BaseModel):
-    path: str
-
-class FileBulkDeleteRequest(BaseModel):
-    paths: List[str]
-
-class FileBulkCompressRequest(BaseModel):
-    paths: List[str]
-    target_dir: Optional[str] = ""
-    archive_name: Optional[str] = ""
-
-class UnzipRequest(BaseModel):
-    path: str
-    target_dir: Optional[str] = ""
-
-class BackupRestoreRequest(BaseModel):
-    filename: str
-
-class BackupCreateRequest(BaseModel):
-    tag: Optional[str] = ""
-    label: Optional[str] = ""
-    scope: Optional[str] = "full"
-    targets: Optional[List[str]] = None
-    compression: Optional[bool] = True
-    stop_server: Optional[bool] = False
-    pre_command: Optional[str] = ""
-
-class TaskCreateRequest(BaseModel):
-    id: Optional[str] = None
-    name: str
-    action: str
-    command: Optional[str] = ""
-    schedule_type: Optional[str] = "interval"
-    interval_value: Optional[int] = 1
-    interval_unit: Optional[str] = "days"
-    cron_expression: Optional[str] = "0 4 * * *"
-    enabled: Optional[bool] = True
-
 
 def _build_server_stats_dict() -> Dict[str, Any]:
-    """Construye el diccionario unificado de métricas y estado del servidor para SSR y API."""
     installed = process_manager.is_installed()
     curr_status = process_manager.get_status()
     metrics = metrics_manager.get_current_metrics()
@@ -219,7 +572,7 @@ def _build_server_stats_dict() -> Dict[str, Any]:
         started_at_str = time.strftime("%d/%m/%Y %H:%M:%S", time.localtime(process_manager.started_at))
 
     cp_raw = str(ini.get("CrossplayPlatforms", "(Steam,Xbox,PS5)")).lower()
-    crossplay_on = "xbox" in cp_raw or "ps5" in cp_raw or "true" in cp_raw or "activado" in cp_raw or "habilitado" in cp_raw
+    crossplay_on = any(k in cp_raw for k in ("xbox", "ps5", "true", "activado", "habilitado"))
 
     return {
         "status": curr_status,
@@ -237,70 +590,123 @@ def _build_server_stats_dict() -> Dict[str, Any]:
         "assigned_ram_mb": metrics.get("assigned_memory_mb", 8192),
         "memory_percent": 0.0 if is_off else metrics.get("ram_percent", 0.0),
         "ram_percent": 0.0 if is_off else metrics.get("ram_percent", 0.0),
-        "disk_used_mb": metrics.get("disk_used_mb", 10240),
+        "disk_used_mb": metrics.get("disk_used_mb", 0),
         "disk_limit_mb": metrics.get("disk_limit_mb", 102400),
-        "disk_percent": metrics.get("disk_percent", 10.0),
+        "disk_percent": metrics.get("disk_percent", 0.0),
         "online_players": 0 if is_off else metrics.get("online_players", 0),
         "max_players": max_players,
         "server_name": server_name,
         "server_port": game_port,
+        "query_port": settings.query_port,
+        "rcon_port": settings.rcon_port,
+        "rest_api_port": settings.rest_api_port,
         "motd": server_desc,
         "server_fps": 0.0 if is_off else metrics.get("server_fps", 0.0),
         "server_type": "palworld",
         "server_version": "SteamCMD",
         "crossplay_platforms": "Habilitado" if crossplay_on else "Desactivado",
         "crossplay_enabled": crossplay_on,
-        "app_version": get_app_version()
+        "app_version": get_app_version(),
     }
 
 
-# --- Endpoint de Salud Público (Docker Healthcheck) ---
+def _authenticate_credentials(username: str, password: str) -> Optional[Dict[str, Any]]:
+    if rbac_manager.has_users():
+        return rbac_manager.authenticate_user(username, password)
+    if verify_admin_credentials(username, password):
+        return {"id": 0, "username": username.strip(), "role_id": "owner", "is_owner": True, "token_version": 1, "legacy": True}
+    return None
+
+
+def _finish_login_response(request: Request, response: Response, user: Dict[str, Any]) -> str:
+    if user.get("legacy"):
+        token = create_session_token(user["username"])
+    else:
+        token = create_session_token(
+            username=user["username"],
+            user_id=int(user["id"]),
+            role=str(user["role_id"]),
+            token_version=int(user.get("token_version", 1)),
+        )
+        db.record_user_session(
+            int(user["id"]),
+            token,
+            method="password",
+            ip_address=get_trusted_client_ip(request),
+            user_agent=request.headers.get("user-agent", ""),
+        )
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=SESSION_DURATION_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=is_https_request(request),
+    )
+    return token
+
+
+# --- Endpoints Públicos ---
 @app.get("/health")
 async def health_check():
     return {
         "status": "ok",
         "server_status": process_manager.get_status(),
-        "is_installed": process_manager.is_installed()
+        "is_installed": process_manager.is_installed(),
+        "version": get_app_version(),
     }
+
 
 @app.get("/api/version")
 async def api_version():
-    return {
-        "app": "Palworld Server Manager",
-        "version": get_app_version()
-    }
+    return {"app": "Palworld Server Manager", "version": get_app_version()}
 
 
-# --- Rutas de Vistas Web ---
 @app.get("/", response_class=HTMLResponse)
 async def index_view(request: Request):
     if not is_authenticated(request):
         return RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
 
-    stats_obj = _build_server_stats_dict()
-    cfg_obj = settings.runtime_config
-    stats_json = json.dumps(stats_obj)
-    cfg_json = json.dumps(cfg_obj)
+    stats_obj = await asyncio.to_thread(_build_server_stats_dict)
+    cfg_obj = {k: v for k, v in settings.runtime_config.items() if k not in ("secret_key", "server_password", "admin_server_password", "discord_webhook_url")}
+    actor = await asyncio.to_thread(rbac_manager.resolve_request_actor, request)
+    registered_ids = instance_registry.list_ids()
+    current_iid = get_current_instance_id()
+    active_iid = current_iid if current_iid in registered_ids else (registered_ids[0] if registered_ids else "")
+    ctx_obj = {
+        "active_instance": active_iid,
+        "app_version": get_app_version(),
+        "user": actor.get("user") if actor else None,
+        "permissions": (
+            [WILDCARD_PERMISSION]
+            if (actor and (actor.get("legacy_full_access") or actor.get("user", {}).get("is_owner")))
+            else sorted(rbac_manager.get_effective_permissions(int(actor["user"]["id"]))) if actor else []
+        ),
+    }
 
     return templates.TemplateResponse(
         request=request,
         name="index.html",
         context={
+            "active_instance": active_iid,
             "is_installed": stats_obj["is_installed"],
             "server_status": stats_obj["status"],
             "status": stats_obj["status"],
             "stats": stats_obj,
             "cfg": cfg_obj,
-            "stats_json": stats_json,
-            "cfg_json": cfg_json,
+            "stats_json": json.dumps(stats_obj),
+            "cfg_json": json.dumps(cfg_obj),
+            "pw_ctx_json": json.dumps(ctx_obj),
             "server_name": stats_obj["server_name"],
             "server_port": stats_obj["server_port"],
+            "query_port": stats_obj["query_port"],
             "motd": stats_obj["motd"],
             "timezone": stats_obj["timezone"],
             "asset_v": START_TIME_TOKEN,
-            "app_version": get_app_version()
-        }
+            "app_version": get_app_version(),
+        },
     )
+
 
 @app.get("/login", response_class=HTMLResponse)
 async def login_view(request: Request):
@@ -309,170 +715,158 @@ async def login_view(request: Request):
     return templates.TemplateResponse(
         request=request,
         name="login.html",
-        context={"error": None, "asset_v": START_TIME_TOKEN, "app_version": get_app_version()}
+        context={"error": None, "asset_v": START_TIME_TOKEN, "app_version": get_app_version()},
     )
 
+
 @app.post("/login", response_class=HTMLResponse)
-async def login_submit(
-    request: Request,
-    response: Response,
-    username: str = Form(...),
-    password: str = Form(...)
-):
-    client_ip = get_client_ip(request)
-    if check_login_rate_limit(client_ip):
+async def login_submit(request: Request, username: str = Form(...), password: str = Form(...)):
+    client_ip = get_trusted_client_ip(request)
+    allowed, remaining = check_login_rate_limit(client_ip)
+    if not allowed:
         return templates.TemplateResponse(
             request=request,
             name="login.html",
-            context={
-                "error": "Demasiados intentos fallidos. Tu IP ha sido bloqueada temporalmente durante 5 minutos.",
-                "asset_v": START_TIME_TOKEN,
-                "app_version": get_app_version()
-            },
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS
+            context={"error": f"Demasiados intentos fallidos. Espere {remaining} segundos.", "asset_v": START_TIME_TOKEN, "app_version": get_app_version()},
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         )
 
-    if verify_admin_credentials(username, password):
+    user = await asyncio.to_thread(_authenticate_credentials, username, password)
+    if user:
         reset_failed_login(client_ip)
-        token = create_session_token(username.strip())
-        res = RedirectResponse(url="/" , status_code=status.HTTP_302_FOUND)
-        res.set_cookie(
-            key=SESSION_COOKIE_NAME,
-            value=token,
-            max_age=7 * 24 * 3600,
-            httponly=True,
-            samesite="lax",
-            secure=(request.url.scheme == "https")
-        )
-        activity_manager.log("Seguridad", f"Inicio de sesión exitoso desde {client_ip}")
+        res = RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
+        _finish_login_response(request, res, user)
+        activity_manager.log("Seguridad", f"Inicio de sesión exitoso ({user['username']}) desde {client_ip}")
         return res
-    else:
-        record_failed_login(client_ip)
-        activity_manager.log("Seguridad", f"Intento fallido de login desde {client_ip}")
-        return templates.TemplateResponse(
-            request=request,
-            name="login.html",
-            context={
-                "error": "Credenciales incorrectas. Verifique su usuario y contraseña.",
-                "asset_v": START_TIME_TOKEN,
-                "app_version": get_app_version()
-            },
-            status_code=status.HTTP_401_UNAUTHORIZED
-        )
+
+    record_failed_login(client_ip)
+    activity_manager.log("Seguridad", f"Intento fallido de login desde {client_ip}")
+    return templates.TemplateResponse(
+        request=request,
+        name="login.html",
+        context={"error": "Credenciales incorrectas.", "asset_v": START_TIME_TOKEN, "app_version": get_app_version()},
+        status_code=status.HTTP_401_UNAUTHORIZED,
+    )
+
 
 @app.get("/logout")
 async def logout(request: Request):
+    tok = request.cookies.get(SESSION_COOKIE_NAME)
+    if tok:
+        revoke_session_token(tok)
     res = RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
     res.delete_cookie(SESSION_COOKIE_NAME)
     return res
 
 
-# --- Endpoints de Autenticación API ---
 @app.get("/api/auth/status")
 async def api_auth_status(request: Request):
-    auth_ok = is_authenticated(request)
     return {
-        "authenticated": auth_ok,
+        "authenticated": is_authenticated(request),
         "auth_required": True,
-        "session_timeout_minutes": 60
+        "session_timeout_minutes": SESSION_TIMEOUT_MINUTES,
     }
 
-@app.post("/api/auth/refresh")
+
+@app.post("/api/auth/refresh", dependencies=[Depends(require_auth)])
 async def api_auth_refresh(request: Request, response: Response):
-    if not is_authenticated(request):
+    actor = rbac_manager.resolve_request_actor(request)
+    if not actor:
         raise HTTPException(status_code=401, detail="Sesión expirada.")
-    token = create_session_token("admin")
+    user = actor.get("user") or {}
+    if actor.get("legacy_full_access") or int(user.get("id", 0)) <= 0:
+        token = create_session_token(str(user.get("username") or "admin"))
+    else:
+        token = create_session_token(
+            username=user["username"],
+            user_id=int(user["id"]),
+            role=str(user["role_id"]),
+            token_version=int(user.get("token_version", 1)),
+        )
+        old_token = request.cookies.get(SESSION_COOKIE_NAME)
+        payload = actor.get("payload") or {}
+        issued_at = float(payload.get("iat") or payload.get("issued_at") or 0)
+        if old_token and issued_at > 0 and (time.time() - issued_at) < 12 * 3600:
+            token = old_token
+        else:
+            db.record_user_session(
+                int(user["id"]),
+                token,
+                method="refresh",
+                ip_address=get_trusted_client_ip(request),
+                user_agent=request.headers.get("user-agent", ""),
+            )
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
-        max_age=7 * 24 * 3600,
+        max_age=SESSION_DURATION_SECONDS,
         httponly=True,
         samesite="lax",
-        secure=(request.url.scheme == "https")
+        secure=is_https_request(request),
     )
     return {"status": "success", "success": True}
 
+
 @app.post("/api/auth/logout")
-async def api_auth_logout(response: Response):
+async def api_auth_logout(request: Request, response: Response):
+    tok = request.cookies.get(SESSION_COOKIE_NAME)
+    if tok:
+        revoke_session_token(tok)
     response.delete_cookie(SESSION_COOKIE_NAME)
     return {"status": "success", "success": True}
 
+
 @app.post("/api/auth/login")
 async def api_auth_login(req: LoginRequest, request: Request, response: Response):
-    client_ip = get_client_ip(request)
-    if check_login_rate_limit(client_ip):
-        return JSONResponse(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            content={"status": "error", "message": "IP bloqueada temporalmente por intentos fallidos."}
-        )
+    client_ip = get_trusted_client_ip(request)
+    allowed, remaining = check_login_rate_limit(client_ip)
+    if not allowed:
+        return JSONResponse(status_code=429, content={"status": "error", "message": f"IP bloqueada ({remaining}s)."})
 
-    user = (req.username or "admin").strip()
-    if verify_admin_credentials(user, req.password):
-        reset_failed_login(client_ip)
-        token = create_session_token(user)
-        response.set_cookie(
-            key=SESSION_COOKIE_NAME,
-            value=token,
-            max_age=7 * 24 * 3600,
-            httponly=True,
-            samesite="lax",
-            secure=(request.url.scheme == "https")
-        )
-        activity_manager.log("Seguridad", f"Inicio de sesión exitoso vía API desde {client_ip}")
-        return {"status": "success", "success": True, "message": "Acceso concedido."}
-    else:
+    user = await asyncio.to_thread(_authenticate_credentials, (req.username or "admin").strip(), req.password)
+    if not user:
         record_failed_login(client_ip)
         activity_manager.log("Seguridad", f"Intento fallido de login vía API desde {client_ip}")
-        return JSONResponse(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            content={"status": "error", "message": "Credenciales incorrectas."}
-        )
+        return JSONResponse(status_code=401, content={"status": "error", "message": "Credenciales incorrectas."})
+
+    if not user.get("legacy"):
+        mfa = db.get_user_mfa_state(int(user["id"]))
+        if mfa.get("totp_enabled"):
+            return {"status": "mfa_required", "mfa_required": True, "mfa_token": create_mfa_challenge_token(user)}
+
+    reset_failed_login(client_ip)
+    _finish_login_response(request, response, user)
+    activity_manager.log("Seguridad", f"Inicio de sesión exitoso vía API ({user['username']}) desde {client_ip}")
+    return {"status": "success", "success": True, "message": "Acceso concedido."}
 
 
-# --- WebSocket de Consola & Streaming de Logs ---
+# --- WebSockets ---
 async def _handle_websocket_connection(websocket: WebSocket):
-    token = websocket.cookies.get(SESSION_COOKIE_NAME)
-    if not verify_session_token(token):
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-        return
-
     await websocket.accept()
     process_manager.connected_websockets.add(websocket)
-
-    # 1. Enviar estado inicial y logs acumulados en buffer
     try:
-        init_payload = {
+        await websocket.send_text(json.dumps({
             "type": "init",
             "status": process_manager.get_status(),
-            "history": list(process_manager.log_buffer)
-        }
-        await websocket.send_text(json.dumps(init_payload))
-    except Exception:
-        pass
-
-    try:
+            "history": list(process_manager.log_buffer),
+        }))
         while True:
             raw_data = await websocket.receive_text()
             if not raw_data:
                 continue
-
-            # Soporta tanto cadenas simples como objetos JSON {"type": "command", "command": ...}
             cmd_text = raw_data.strip()
             try:
                 parsed = json.loads(raw_data)
                 if isinstance(parsed, dict) and "command" in parsed:
-                    cmd_text = parsed["command"].strip()
+                    cmd_text = str(parsed["command"]).strip()
             except Exception:
                 pass
-
             if not cmd_text:
                 continue
-
             activity_manager.log("Consola", f"Comando ejecutado: {cmd_text}")
             resp = await pal_api_client.execute_raw_command(cmd_text)
             if resp:
-                log_line = f"[RCON Response] {resp}"
-                await websocket.send_text(json.dumps({"type": "log", "data": log_line}))
+                await websocket.send_text(json.dumps({"type": "log", "data": f"[RCON Response] {resp}"}))
     except WebSocketDisconnect:
         pass
     except Exception:
@@ -491,11 +885,11 @@ async def websocket_logs(websocket: WebSocket):
     await _handle_websocket_connection(websocket)
 
 
-
-# --- Endpoints de Control de Servidor ---
+# --- Control del Servidor ---
 @app.get("/api/server/status", dependencies=[Depends(require_auth)])
 async def api_server_status():
-    return _build_server_stats_dict()
+    return await asyncio.to_thread(_build_server_stats_dict)
+
 
 @app.post("/api/server/start", dependencies=[Depends(require_auth)])
 async def api_server_start():
@@ -503,50 +897,56 @@ async def api_server_start():
     await webhook_manager.notify_starting()
     return await process_manager.start_server()
 
+
 @app.post("/api/server/stop", dependencies=[Depends(require_auth)])
 async def api_server_stop():
     activity_manager.log("Servidor", "Deteniendo servidor de Palworld...")
     return await process_manager.stop_server()
+
 
 @app.post("/api/server/restart", dependencies=[Depends(require_auth)])
 async def api_server_restart():
     activity_manager.log("Servidor", "Reiniciando servidor de Palworld...")
     return await process_manager.restart_server()
 
+
 @app.post("/api/server/kill", dependencies=[Depends(require_auth)])
 async def api_server_kill():
     activity_manager.log("Servidor", "Forzando apagado inmediato (Kill)...")
     return await process_manager.stop_server(grace_seconds=0)
 
+
 @app.post("/api/server/install", dependencies=[Depends(require_auth)])
 async def api_server_install(payload: Optional[Dict[str, Any]] = None):
-    validate = True
-    if payload and "validate" in payload:
-        validate = bool(payload["validate"])
+    validate = bool(payload.get("validate", True)) if payload else True
     activity_manager.log("Servidor", f"Instalando/Actualizando Palworld con SteamCMD (validate={validate})...")
     return await process_manager.install_server(validate=validate)
+
 
 @app.get("/api/server/eula")
 async def api_server_eula_get():
     return {"accepted": True}
 
+
 @app.post("/api/server/eula")
 async def api_server_eula_post():
     return {"accepted": True}
+
 
 @app.post("/api/server/command", dependencies=[Depends(require_auth)])
 async def api_server_command(req: ServerCommandRequest):
     if not req.command.strip():
         return {"success": False, "error": "Comando vacío."}
     activity_manager.log("Consola", f"Comando ejecutado: {req.command}")
-    resp = await pal_api_client.execute_raw_command(req.command.strip())
-    return {"success": True, "response": resp}
+    return {"success": True, "response": await pal_api_client.execute_raw_command(req.command.strip())}
+
 
 @app.post("/api/server/announce", dependencies=[Depends(require_auth)])
 async def api_server_announce(req: AnnounceRequest):
     ok = await pal_api_client.announce(req.message)
     activity_manager.log("Consola", f"Anuncio emitido: {req.message}")
     return {"success": ok}
+
 
 @app.post("/api/server/save", dependencies=[Depends(require_auth)])
 async def api_server_save():
@@ -555,18 +955,21 @@ async def api_server_save():
     return {"success": ok}
 
 
-# --- Endpoints de Métricas ---
+# --- Métricas ---
 @app.get("/api/metrics/current", dependencies=[Depends(require_auth)])
 async def api_metrics_current():
-    return metrics_manager.get_current_metrics()
+    return await metrics_manager.get_current_metrics_async()
+
 
 @app.get("/api/metrics/chart", dependencies=[Depends(require_auth)])
 async def api_metrics_chart():
     return metrics_manager.get_chart_data()
 
+
 @app.get("/api/metrics/history", dependencies=[Depends(require_auth)])
 async def api_metrics_history():
     return metrics_manager.get_history_data()
+
 
 @app.post("/api/metrics/reset", dependencies=[Depends(require_auth)])
 async def api_metrics_reset():
@@ -575,19 +978,22 @@ async def api_metrics_reset():
     return {"success": True}
 
 
-# --- Endpoints de Jugadores ---
+# --- Jugadores ---
 @app.get("/api/players/online", dependencies=[Depends(require_auth)])
 async def api_players_online():
     players = await player_manager.get_online_players()
     return {"count": len(players), "max": settings.max_players, "players": players}
 
+
 @app.get("/api/players/history", dependencies=[Depends(require_auth)])
 async def api_players_history():
     return {"players": player_manager.get_player_history()}
 
+
 @app.get("/api/players/list", dependencies=[Depends(require_auth)])
 async def api_players_list():
     return await player_manager.list_players()
+
 
 @app.post("/api/players/kick", dependencies=[Depends(require_auth)])
 async def api_players_kick(req: PlayerActionRequest):
@@ -596,7 +1002,8 @@ async def api_players_kick(req: PlayerActionRequest):
         return {"success": False, "message": "Identificador de jugador requerido."}
     ok = await player_manager.kick_player(target, req.reason or "Expulsado por el administrador")
     activity_manager.log("Jugadores", f"Jugador {target} expulsado: {req.reason}")
-    return {"success": ok, "message": f"Jugador {target} expulsado exitosamente." if ok else "Error al expulsar jugador."}
+    return {"success": ok, "message": f"Jugador {target} expulsado." if ok else "Error al expulsar."}
+
 
 @app.post("/api/players/ban", dependencies=[Depends(require_auth)])
 async def api_players_ban(req: PlayerActionRequest):
@@ -605,7 +1012,8 @@ async def api_players_ban(req: PlayerActionRequest):
         return {"success": False, "message": "Identificador de jugador requerido."}
     ok = await player_manager.ban_player(target, req.reason or "Baneado por el administrador")
     activity_manager.log("Jugadores", f"Jugador {target} baneado: {req.reason}")
-    return {"success": ok, "message": f"Jugador {target} baneado exitosamente." if ok else "Error al banear jugador."}
+    return {"success": ok, "message": f"Jugador {target} baneado." if ok else "Error al banear."}
+
 
 @app.post("/api/players/unban", dependencies=[Depends(require_auth)])
 @app.post("/api/players/pardon", dependencies=[Depends(require_auth)])
@@ -615,419 +1023,65 @@ async def api_players_unban(req: PlayerActionRequest):
         return {"success": False, "message": "Identificador de jugador requerido."}
     ok = await player_manager.unban_player(target)
     activity_manager.log("Jugadores", f"Jugador {target} desbaneado")
-    return {"success": ok, "message": f"Jugador {target} desbaneado exitosamente." if ok else "Error al desbanear jugador."}
+    return {"success": ok, "message": f"Jugador {target} desbaneado." if ok else "Error al desbanear."}
+
 
 @app.post("/api/players/kick-all", dependencies=[Depends(require_auth)])
 async def api_players_kick_all(payload: Optional[Dict[str, Any]] = None):
-    reason = "Mantenimiento del servidor"
-    if payload and "reason" in payload:
-        reason = payload["reason"]
+    reason = str(payload.get("reason", "Mantenimiento del servidor")) if payload else "Mantenimiento del servidor"
     online = await player_manager.get_online_players()
     count = 0
     for p in online:
         pid = p.get("player_id") or p.get("steam_id") or p.get("name")
-        if pid:
-            if await player_manager.kick_player(str(pid), reason):
-                count += 1
-    activity_manager.log("Jugadores", f"Expulsión masiva ejecutada: {count} jugadores expulsados ({reason})")
-    return {"success": True, "message": f"Se expulsó a {count} jugador(es) del servidor."}
+        if pid and await player_manager.kick_player(str(pid), reason):
+            count += 1
+    activity_manager.log("Jugadores", f"Expulsión masiva: {count} jugadores expulsados")
+    return {"success": True, "message": f"Se expulsó a {count} jugador(es)."}
 
 
-# --- Endpoints de Configuración & Ajustes (PalWorldSettings.ini) ---
-@app.get("/api/settings", dependencies=[Depends(require_auth)])
-async def api_get_settings():
-    ini_settings = pal_settings_manager.read_settings()
-    runtime = settings.runtime_config
-    return {
-        "ini_settings": ini_settings,
-        "runtime_config": runtime,
-        "server_name": ini_settings.get("ServerName") or settings.server_name,
-        "server_description": ini_settings.get("ServerDescription") or settings.server_description,
-        "server_password": ini_settings.get("ServerPassword", ""),
-        "admin_password": ini_settings.get("AdminPassword", "adminpassword"),
-        "max_players": ini_settings.get("ServerPlayerMaxNum", 32),
-        "server_port": ini_settings.get("PublicPort", 8211),
-        "rcon_port": ini_settings.get("RCONPort", 25575),
-        "rest_api_port": ini_settings.get("RESTAPIPort", 8212)
-    }
-
-@app.post("/api/settings", dependencies=[Depends(require_auth)])
-async def api_save_settings(payload: Dict[str, Any]):
-    ini_updates = payload.get("ini_settings", {})
-    runtime_updates = payload.get("runtime_config", {})
-
-    for key in ("server_name", "server_description", "server_password", "admin_server_password", "max_players"):
-        if key in payload:
-            runtime_updates[key] = payload[key]
-
-    if "autostart_server" in payload:
-        runtime_updates["autostart_server"] = bool(payload["autostart_server"])
-    if "autostart_server" in ini_updates:
-        val = ini_updates.pop("autostart_server")
-        runtime_updates["autostart_server"] = (val is True or str(val).lower() in ("true", "1", "yes"))
-
-    if "ServerName" in ini_updates:
-        runtime_updates["server_name"] = ini_updates["ServerName"]
-    if "ServerDescription" in ini_updates:
-        runtime_updates["server_description"] = ini_updates["ServerDescription"]
-    if "ServerPassword" in ini_updates:
-        runtime_updates["server_password"] = ini_updates["ServerPassword"]
-    if "AdminPassword" in ini_updates:
-        runtime_updates["admin_server_password"] = ini_updates["AdminPassword"]
-    if "ServerPlayerMaxNum" in ini_updates:
-        runtime_updates["max_players"] = ini_updates["ServerPlayerMaxNum"]
-
-    settings.save_runtime_config(runtime_updates)
-
-    if ini_updates:
-        pal_settings_manager.update_settings(ini_updates)
-
-    activity_manager.log("Ajustes", "Configuraciones de Palworld actualizadas exitosamente")
-    return {"success": True, "message": "Configuración guardada exitosamente."}
-
-@app.get("/api/settings/raw", dependencies=[Depends(require_auth)])
-@app.get("/api/server/properties/raw", dependencies=[Depends(require_auth)])
-async def api_settings_raw_get():
-    pal_settings_manager._ensure_paths()
-    content = ""
-    if pal_settings_manager.settings_file.exists():
-        try:
-            content = pal_settings_manager.settings_file.read_text(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
-    if not content:
-        pairs = [f"{k}={pal_settings_manager.format_value(k, v)}" for k, v in pal_settings_manager.read_settings().items()]
-        content = "[/Script/Pal.PalGameWorldSettings]\nOptionSettings=(" + ",".join(pairs) + ")\n"
-    return Response(content=content, media_type="text/plain; charset=utf-8")
-
-@app.post("/api/settings/raw", dependencies=[Depends(require_auth)])
-@app.post("/api/server/properties/raw", dependencies=[Depends(require_auth)])
-async def api_settings_raw_post(request: Request):
-    body = await request.body()
-    text = body.decode("utf-8", errors="replace")
-    if not text.strip():
-        return {"success": False, "message": "Contenido del archivo INI vacío."}
-    from app.core.fs_utils import atomic_write_text
-    try:
-        pal_settings_manager.config_dir.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(pal_settings_manager.settings_file, text)
-        activity_manager.log("Ajustes", "PalWorldSettings.ini actualizado mediante editor directo RAW")
-        return {"success": True, "message": "Archivo PalWorldSettings.ini guardado exitosamente."}
-    except Exception as e:
-        return {"success": False, "message": f"Error escribiendo archivo: {e}"}
-
-@app.post("/api/settings/reset", dependencies=[Depends(require_auth)])
-async def api_settings_reset():
-    current = pal_settings_manager.read_settings()
-    keep_keys = ("ServerPassword", "AdminPassword", "PublicPort", "RCONPort", "RESTAPIPort", "ServerName")
-    defaults = dict(DEFAULT_PALWORLD_SETTINGS)
-    for k in keep_keys:
-        if k in current:
-            defaults[k] = current[k]
-    pal_settings_manager.write_all_settings(defaults)
-    activity_manager.log("Ajustes", "Configuración de Palworld restablecida a valores por defecto")
-    return {"success": True, "message": "Valores por defecto restablecidos."}
-
-@app.get("/api/server/properties", dependencies=[Depends(require_auth)])
-async def api_server_properties_get():
-    return {"properties": pal_settings_manager.read_settings()}
-
-@app.get("/api/config", dependencies=[Depends(require_auth)])
-async def api_config_get():
-    return settings.runtime_config
-
-@app.post("/api/config", dependencies=[Depends(require_auth)])
-async def api_config_post(payload: Dict[str, Any]):
-    settings.save_runtime_config(payload)
-    activity_manager.log("Ajustes", "Configuración de variables de entorno actualizada")
-    return {"success": True, "config": settings.runtime_config}
-
-
-# --- Endpoints de Respaldos (Backups) ---
-@app.get("/api/backups", dependencies=[Depends(require_auth)])
-async def api_backups_get():
-    return {"backups": backup_manager.list_backups()}
-
-@app.get("/api/backups/list", dependencies=[Depends(require_auth)])
-async def api_backups_list():
-    return backup_manager.list_backups()
-
-@app.get("/api/backups/targets", dependencies=[Depends(require_auth)])
-async def api_backups_targets():
-    return backup_manager.get_available_targets()
-
-@app.get("/api/backups/config", dependencies=[Depends(require_auth)])
-async def api_backups_config_get():
-    cfg = settings.runtime_config
-    return {
-        "scope": cfg.get("backup_scope", "full"),
-        "retention_count": int(cfg.get("backup_max_count", os.getenv("BACKUP_MAX_COUNT", 10))),
-        "auto_backup_interval_hours": int(cfg.get("auto_backup_interval_hours", os.getenv("BACKUP_INTERVAL_HOURS", 6))),
-        "targets": cfg.get("backup_targets", ["Pal/Saved"])
-    }
-
-@app.post("/api/backups/config", dependencies=[Depends(require_auth)])
-async def api_backups_config_post(payload: Dict[str, Any]):
-    updates = {}
-    if "scope" in payload:
-        updates["backup_scope"] = payload["scope"]
-    if "retention_count" in payload:
-        updates["backup_max_count"] = int(payload["retention_count"])
-    if "auto_backup_interval_hours" in payload:
-        updates["auto_backup_interval_hours"] = int(payload["auto_backup_interval_hours"])
-    if "targets" in payload:
-        updates["backup_targets"] = payload["targets"]
-    settings.save_runtime_config(updates)
-    activity_manager.log("Respaldos", "Directiva de alcance y retención de respaldos actualizada")
-    return {"success": True, "message": "Configuración de respaldos actualizada."}
-
-@app.post("/api/backups/create", dependencies=[Depends(require_auth)])
-async def api_backups_create(req: BackupCreateRequest):
-    custom_label = req.label or req.tag or ""
-    scope = req.scope or "full"
-    targets = req.targets
-    res = await backup_manager.create_backup(custom_label=custom_label, scope=scope, targets=targets)
-    if res.get("success"):
-        activity_manager.log("Respaldos", f"Respaldo creado: {res.get('filename')}")
-    return res
-
-@app.post("/api/backups/restore", dependencies=[Depends(require_auth)])
-async def api_backups_restore(req: BackupRestoreRequest):
-    res = await backup_manager.restore_backup(req.filename)
-    if res.get("success"):
-        activity_manager.log("Respaldos", f"Respaldo restaurado: {req.filename}")
-    return res
-
-@app.delete("/api/backups/delete", dependencies=[Depends(require_auth)])
-async def api_backups_delete(filename: str = Query(...)):
-    res = backup_manager.delete_backup(filename)
-    if res.get("success"):
-        activity_manager.log("Respaldos", f"Respaldo eliminado: {filename}")
-    return res
-
-@app.get("/api/backups/download", dependencies=[Depends(require_auth)])
-async def api_backups_download(filename: str = Query(...)):
-    archive = backup_manager._resolve_backup(filename)
-    if not archive:
-        raise HTTPException(status_code=404, detail="Archivo no encontrado.")
-    return FileResponse(
-        str(archive),
-        filename=archive.name,
-        media_type="application/gzip"
-    )
-
-
-# --- Endpoints de Tareas Programadas ---
-@app.get("/api/tasks/status", dependencies=[Depends(require_auth)])
-async def api_tasks_status():
-    return task_scheduler.get_status()
-
-@app.post("/api/tasks/settings", dependencies=[Depends(require_auth)])
-async def api_tasks_settings(payload: Dict[str, Any]):
-    settings.save_runtime_config(payload)
-    activity_manager.log("Tareas", "Configuración de automatizaciones y tareas actualizada")
-    return {"success": True, "status": task_scheduler.get_status()}
-
-@app.get("/api/tasks", dependencies=[Depends(require_auth)])
-async def api_tasks_list():
-    return task_scheduler.list_tasks()
-
-@app.post("/api/tasks", dependencies=[Depends(require_auth)])
-async def api_tasks_create(req: TaskCreateRequest):
-    new_task = task_scheduler.create_task(req.model_dump())
-    activity_manager.log("Tareas", f"Tarea programada creada: {req.name}")
-    return new_task
-
-@app.put("/api/tasks/{task_id}", dependencies=[Depends(require_auth)])
-async def api_tasks_update(task_id: str, req: TaskCreateRequest):
-    updated = task_scheduler.update_task(task_id, req.model_dump(exclude_unset=True))
-    activity_manager.log("Tareas", f"Tarea programada actualizada: {req.name}")
-    return updated
-
-@app.delete("/api/tasks/{task_id}", dependencies=[Depends(require_auth)])
-async def api_tasks_delete_by_path(task_id: str):
-    ok = task_scheduler.delete_task(task_id)
-    activity_manager.log("Tareas", f"Tarea eliminada ID: {task_id}")
-    return {"success": ok}
-
-@app.delete("/api/tasks", dependencies=[Depends(require_auth)])
-async def api_tasks_delete_query(id: str = Query(...)):
-    ok = task_scheduler.delete_task(id)
-    activity_manager.log("Tareas", f"Tarea eliminada ID: {id}")
-    return {"success": ok, "tasks": task_scheduler.list_tasks()}
-
-@app.post("/api/tasks/{task_id}/toggle", dependencies=[Depends(require_auth)])
-async def api_tasks_toggle(task_id: str, payload: Dict[str, Any]):
-    enabled = payload.get("enabled", True)
-    updated = task_scheduler.toggle_task(task_id, enabled)
-    activity_manager.log("Tareas", f"Tarea {task_id} {'activada' if enabled else 'desactivada'}")
-    return updated
-
-@app.post("/api/tasks/{task_id}/run", dependencies=[Depends(require_auth)])
-async def api_tasks_run_path(task_id: str):
-    res = await task_scheduler.run_task_now(task_id)
-    activity_manager.log("Tareas", f"Ejecución inmediata de tarea ID: {task_id}")
-    return res
-
-@app.post("/api/tasks/run", dependencies=[Depends(require_auth)])
-async def api_tasks_run(payload: Dict[str, Any]):
-    task_id = payload.get("id")
-    if task_id:
-        return await task_scheduler.run_task_now(task_id)
-    action = payload.get("action", "")
-    cmd = payload.get("command", "")
-    res = await task_scheduler.execute_task_action({"action": action, "command": cmd, "name": "Ejecución Manual"})
-    return res
-
-
-# --- Endpoints de Webhooks ---
+# --- Webhooks ---
 @app.get("/api/webhooks/config", dependencies=[Depends(require_auth)])
+@app.get("/api/webhooks/settings", dependencies=[Depends(require_auth)])
 async def api_webhooks_get_config():
     return webhook_manager.load_config()
 
+
 @app.post("/api/webhooks/config", dependencies=[Depends(require_auth)])
+@app.post("/api/webhooks/settings", dependencies=[Depends(require_auth)])
 async def api_webhooks_save_config(payload: Dict[str, Any]):
     saved = webhook_manager.save_config(payload)
-    activity_manager.log("Webhooks", "Configuración de canales de alerta (Discord, Telegram, Email) guardada")
-    return {"status": "saved", "config": saved}
+    activity_manager.log("Webhooks", "Configuración de webhooks actualizada")
+    return {"status": "saved", "success": True, "config": saved}
+
 
 @app.post("/api/webhooks/test/{channel}", dependencies=[Depends(require_auth)])
 async def api_webhooks_test_channel(channel: str):
     res = await webhook_manager.test_channel(channel.lower())
     if res.get("status") == "error":
-        raise HTTPException(status_code=400, detail=res.get("message", "Error al enviar notificación de prueba"))
+        raise HTTPException(status_code=400, detail=res.get("message", "Error al probar webhook"))
     return res
 
-@app.get("/api/webhooks/settings", dependencies=[Depends(require_auth)])
-async def api_webhooks_settings():
-    return webhook_manager.load_config()
-
-@app.post("/api/webhooks/settings", dependencies=[Depends(require_auth)])
-async def api_webhooks_save(payload: Dict[str, Any]):
-    saved = webhook_manager.save_config(payload)
-    activity_manager.log("Webhooks", "Configuración de Webhooks actualizada")
-    return {"success": True, "config": saved}
 
 @app.post("/api/webhooks/test", dependencies=[Depends(require_auth)])
 async def api_webhooks_test():
-    ok = await webhook_manager.notify_test()
-    return {"success": ok}
+    return {"success": await webhook_manager.notify_test()}
 
 
-
-# --- Endpoints de Actividad & Logs ---
-@app.get("/api/activity", dependencies=[Depends(require_auth)])
-async def api_activity():
-    return {"activity": activity_manager.get_recent(limit=50)}
-
-@app.get("/api/activity/logs", dependencies=[Depends(require_auth)])
-async def api_activity_logs(limit: int = Query(500)):
-    items = activity_manager.get_recent(limit=limit)
-    return {"logs": items}
-
-@app.post("/api/activity/clear", dependencies=[Depends(require_auth)])
-async def api_activity_clear():
-    activity_manager._log_entries.clear()
-    activity_manager.log("Sistema", "Historial de auditoría vaciado por el administrador")
-    return {"success": True}
+# --- Diagnóstico ---
+@app.get("/api/diagnostics/latest", dependencies=[Depends(require_auth)])
+@app.get("/api/diagnostics/analyze", dependencies=[Depends(require_auth)])
+async def api_diagnostics_latest():
+    return await asyncio.to_thread(diagnostic_manager.analyze_latest)
 
 
-# --- Endpoints del Administrador de Archivos (Files) ---
-@app.get("/api/files/list", dependencies=[Depends(require_auth)])
-async def file_list(path: str = Query("")):
-    return file_manager.list_directory(path)
-
-@app.get("/api/files/content", dependencies=[Depends(require_auth)])
-async def file_content(path: str = Query(...)):
-    return file_manager.read_file(path)
-
-@app.post("/api/files/save", dependencies=[Depends(require_auth)])
-async def file_save(req: FileSaveRequest):
-    res = file_manager.write_file(req.path, req.content)
-    activity_manager.log("Archivos", f"Archivo guardado: {req.path}")
-    return res
-
-@app.post("/api/files/folder", dependencies=[Depends(require_auth)])
-async def file_folder(req: FolderCreateRequest):
-    res = file_manager.create_folder(req.path)
-    activity_manager.log("Archivos", f"Carpeta creada: {req.path}")
-    return res
-
-@app.delete("/api/files/delete", dependencies=[Depends(require_auth)])
-async def file_delete(path: str = Query(...)):
-    res = file_manager.delete_item(path)
-    activity_manager.log("Archivos", f"Elemento eliminado: {path}")
-    return res
-
-@app.post("/api/files/upload", dependencies=[Depends(require_auth)])
-async def file_upload(path: str = Form(""), file: UploadFile = File(...)):
-    res = await file_manager.save_upload(path, file)
-    activity_manager.log("Archivos", f"Archivo subido: {file.filename}")
-    return res
-
-@app.post("/api/files/unzip", dependencies=[Depends(require_auth)])
-async def file_unzip(req: UnzipRequest):
-    res = file_manager.extract_zip(req.path, req.target_dir)
-    activity_manager.log("Archivos", f"Archivo extraído: {req.path}")
-    return res
-
-@app.get("/api/files/download", dependencies=[Depends(require_auth)])
-async def file_download(path: str = Query(...)):
-    safe_path = file_manager.resolve_download(path)
-    return FileResponse(
-        str(safe_path),
-        filename=safe_path.name,
-        media_type="application/octet-stream"
-    )
-
-@app.post("/api/files/create", dependencies=[Depends(require_auth)])
-async def file_create(req: FileCreateRequest):
-    res = file_manager.create_file(req.path)
-    activity_manager.log("Archivos", f"Archivo creado: {req.path}")
-    return res
-
-@app.post("/api/files/duplicate", dependencies=[Depends(require_auth)])
-async def file_duplicate(req: FileDuplicateRequest):
-    res = file_manager.duplicate_item(req.path)
-    activity_manager.log("Archivos", f"Elemento duplicado: {req.path}")
-    return res
-
-@app.post("/api/files/compress", dependencies=[Depends(require_auth)])
-async def file_compress(req: FileCompressRequest):
-    res = file_manager.compress_item(req.path)
-    activity_manager.log("Archivos", f"Elemento comprimido: {req.path}")
-    return res
-
-@app.post("/api/files/rename", dependencies=[Depends(require_auth)])
-async def file_rename(req: FileRenameRequest):
-    res = file_manager.rename_item(req.path, req.new_name)
-    activity_manager.log("Archivos", f"Elemento renombrado a {req.new_name}")
-    return res
-
-@app.post("/api/files/bulk-delete", dependencies=[Depends(require_auth)])
-async def file_bulk_delete(req: FileBulkDeleteRequest):
-    res = file_manager.bulk_delete(req.paths)
-    activity_manager.log("Archivos", f"Eliminación múltiple de {len(req.paths)} elementos")
-    return res
-
-@app.post("/api/files/bulk-compress", dependencies=[Depends(require_auth)])
-async def file_bulk_compress(req: FileBulkCompressRequest):
-    res = file_manager.bulk_compress(req.paths, req.target_dir, req.archive_name)
-    activity_manager.log("Archivos", f"Compresión múltiple de {len(req.paths)} elementos a {res.get('archive_name')}")
-    return res
-
-
-# --- Endpoint de Diagnóstico de Sistema ---
 @app.get("/api/diagnostics/system", dependencies=[Depends(require_auth)])
 async def api_diagnostics_system():
     vm = psutil.virtual_memory()
-    curr_metrics = metrics_manager.get_current_metrics()
-    pid = process_manager.get_server_pid()
-
+    curr_metrics = await metrics_manager.get_current_metrics_async()
     return {
         "status": process_manager.get_status(),
         "is_installed": process_manager.is_installed(),
-        "server_pid": pid,
+        "server_pid": process_manager.get_server_pid(),
         "os": platform.system(),
         "os_release": platform.release(),
         "python_version": platform.python_version(),
@@ -1040,57 +1094,12 @@ async def api_diagnostics_system():
         "disk_used_gb": curr_metrics.get("disk_used_gb", 0.0),
         "disk_percent": curr_metrics.get("disk_percent", 0.0),
         "container_metrics": curr_metrics,
-        "host_ram_total_gb": round(vm.total / (1024**3), 2),
-        "host_ram_used_gb": round(vm.used / (1024**3), 2),
+        "network": await asyncio.to_thread(metrics_manager.get_network_stats),
         "ports": {
             "game_udp": settings.server_port,
+            "query_udp": settings.query_port,
             "rest_api_tcp": settings.rest_api_port,
-            "rcon_tcp": settings.rcon_port
+            "rcon_tcp": settings.rcon_port,
         },
-        "recent_logs": list(process_manager.log_buffer)[-20:]
+        "recent_logs": list(process_manager.log_buffer)[-20:],
     }
-
-
-# --- Endpoints de Mods & Plugins ---
-@app.get("/api/mods/list", dependencies=[Depends(require_auth)])
-async def api_mods_list():
-    mods_cfg = settings.runtime_config.get("mods", [])
-    mods_dir = settings.palworld_data_dir / "Pal" / "Content" / "Paks" / "~mods"
-    installed_paks = []
-    if mods_dir.exists():
-        installed_paks = [f.name for f in mods_dir.glob("*.pak")]
-
-    catalog = [
-        {"id": "PalDefender", "name": "PalDefender", "author": "Ultimeit", "desc": "Anti-cheat y protección contra exploits para servidores dedicados."},
-        {"id": "PalSchema", "name": "PalSchema (UE4SS)", "author": "Community", "desc": "Framework base para carga de mods Lua y Unreal Engine 4/5."},
-        {"id": "MapUnlocker", "name": "Map Unlocker", "author": "Community", "desc": "Desbloquea el mapa y niebla de guerra para todos los jugadores."},
-        {"id": "IncreasedBaseLimits", "name": "Increased Base Limits", "author": "Community", "desc": "Aumenta la capacidad de construcción y radio de bases."},
-        {"id": "BetterBreeding", "name": "Better Breeding HUD", "author": "Community", "desc": "Muestra estadísticas y genes de Pals en granjas de cría."}
-    ]
-    return {
-        "active_mods": mods_cfg,
-        "installed_paks": installed_paks,
-        "catalog": catalog
-    }
-
-@app.post("/api/mods/add", dependencies=[Depends(require_auth)])
-async def api_mods_add(payload: Dict[str, Any]):
-    mod_name = payload.get("name", "").strip()
-    if not mod_name:
-        return {"success": False, "message": "Nombre del mod vacío."}
-    mods = settings.runtime_config.get("mods", [])
-    if mod_name not in mods:
-        mods.append(mod_name)
-        settings.save_runtime_config({"mods": mods})
-        activity_manager.log("Mods", f"Mod añadido a la configuración: {mod_name}")
-    return {"success": True, "mods": mods}
-
-@app.post("/api/mods/remove", dependencies=[Depends(require_auth)])
-async def api_mods_remove(payload: Dict[str, Any]):
-    mod_name = payload.get("name", "").strip()
-    mods = settings.runtime_config.get("mods", [])
-    if mod_name in mods:
-        mods.remove(mod_name)
-        settings.save_runtime_config({"mods": mods})
-        activity_manager.log("Mods", f"Mod removido de la configuración: {mod_name}")
-    return {"success": True, "mods": mods}

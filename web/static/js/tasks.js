@@ -1,4 +1,4 @@
-// Dockraft Scheduled Tasks Script
+// Palworld Scheduled Tasks Script
 const Tasks = {
   tasksList: [],
   filteredList: [],
@@ -10,7 +10,7 @@ const Tasks = {
     if (this._initialized) return;
     this._initialized = true;
     this.loadTasks();
-    window.addEventListener('dockraft:language_changed', () => {
+    window.addEventListener('pw:language_changed', () => {
       if ((typeof App === 'undefined' || App.activeTab === 'tasks') && document.getElementById('tasks-table-body')) {
         this.applyFilter();
       }

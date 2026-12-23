@@ -1,4 +1,4 @@
-// Dockraft Players Tab i18n (ES/EN)
+// Palworld Players Tab i18n (ES/EN)
 // Registered into I18n before I18n.init() so [data-i18n] elements and
 // dynamic JS strings (Players module) resolve to the active language.
 (function () {

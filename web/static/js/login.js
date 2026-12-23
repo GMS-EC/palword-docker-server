@@ -1,4 +1,4 @@
-// Dockraft Secure Login Controller
+// Palworld Secure Login Controller
 const LoginApp = {
   countdownInterval: null,
   remainingSeconds: 0,
