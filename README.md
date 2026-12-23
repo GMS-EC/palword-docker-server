@@ -130,9 +130,10 @@ services:
       - PUID=1000
       - PGID=1000
       - TRUST_PROXY_HEADERS=false
-      - NET_METRICS_MODE=auto
-      - NET_INTERFACE=
       - UPDATE_ON_START=true
+      # Opcionales (red en Monitor)
+      # - NET_METRICS_MODE=auto
+      # - NET_INTERFACE=
     volumes:
       - ./data:/app/data
       - ./data/server:/home/steam/steamcmd/palworld
@@ -188,8 +189,6 @@ docker run -d \
   -e PUID=1000 \
   -e PGID=1000 \
   -e TRUST_PROXY_HEADERS=false \
-  -e NET_METRICS_MODE=auto \
-  -e NET_INTERFACE= \
   -e UPDATE_ON_START=true \
   marcusm99/palword-docker-server:latest
 ```
@@ -210,8 +209,8 @@ docker run -d \
 | `PUID`                |       `1000`        | User ID de Linux con el que se ejecutan SteamCMD y Palworld.                                                                |
 | `PGID`                |       `1000`        | Group ID de Linux con el que se gestionan los archivos en disco.                                                            |
 | `TRUST_PROXY_HEADERS` |       `false`       | Activa (`true`) si el panel corre detrás de un proxy reverso HTTPS (Nginx, Caddy, Cloudflare) para leer `X-Forwarded-*` / `CF-Connecting-IP` / `X-Real-IP`, marcar cookies `Secure` y validar Passkeys/rate-limit con la IP real. |
-| `NET_METRICS_MODE`    |       `auto`        | Modo de medición de red en el Monitor (`auto`, interfaz de contenedor o tráfico HTTP del panel).                            |
-| `NET_INTERFACE`       |      _(vacío)_      | Interfaz de red específica a monitorear (ej. `eth0`). Vacío = autodetección excluyendo `lo`.                                |
+| `NET_METRICS_MODE`    |       `auto`        | _(Opcional, comentada por defecto)_ Modo de medición de red en el Monitor (`auto`, `app_http`, `container_nic`, `host_nic`). |
+| `NET_INTERFACE`       |      _(vacío)_      | _(Opcional, comentada por defecto)_ Interfaz de red específica a monitorear (ej. `eth0`). Vacío = autodetección excluyendo `lo`. |
 | `UPDATE_ON_START`     |       `true`        | Si es `true`, `start.sh` verifica actualizaciones con SteamCMD (`2394010`) al iniciar un servidor ya instalado.             |
 
 > El resto de la configuración (juego, RCON/REST, backups, tareas, Discord, MFA, SMTP/Telegram) se gestiona desde el panel web. Overrides avanzados opcionales (`TRUSTED_PROXY_HOPS`, `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGIN`, `BACKUPS_PATH`, `PW_STATE_DIR`, `PW_DB_PATH`) solo se usan en despliegues especiales.
@@ -342,9 +341,10 @@ services:
       - PUID=1000
       - PGID=1000
       - TRUST_PROXY_HEADERS=false
-      - NET_METRICS_MODE=auto
-      - NET_INTERFACE=
       - UPDATE_ON_START=true
+      # Optional (Monitor network metrics)
+      # - NET_METRICS_MODE=auto
+      # - NET_INTERFACE=
     volumes:
       - ./data:/app/data
       - ./data/server:/home/steam/steamcmd/palworld
@@ -400,8 +400,6 @@ docker run -d \
   -e PUID=1000 \
   -e PGID=1000 \
   -e TRUST_PROXY_HEADERS=false \
-  -e NET_METRICS_MODE=auto \
-  -e NET_INTERFACE= \
   -e UPDATE_ON_START=true \
   marcusm99/palword-docker-server:latest
 ```
@@ -422,8 +420,8 @@ docker run -d \
 | `PUID`                |       `1000`        | Linux user ID for SteamCMD and Palworld execution.                                                                            |
 | `PGID`                |       `1000`        | Linux group ID for file permissions.                                                                                          |
 | `TRUST_PROXY_HEADERS` |       `false`       | Set to `true` when running behind an HTTPS reverse proxy (Nginx, Caddy, Cloudflare) to trust `X-Forwarded-*` / `CF-Connecting-IP` / `X-Real-IP`, set `Secure` cookies, and handle Passkeys/rate-limiting with the real client IP. |
-| `NET_METRICS_MODE`    |       `auto`        | Network monitoring mode in the Monitor tab (`auto`, container NIC, or panel HTTP traffic).                                    |
-| `NET_INTERFACE`       |      _(empty)_      | Specific network interface to monitor (e.g. `eth0`). Empty = auto-detect excluding `lo`.                                      |
+| `NET_METRICS_MODE`    |       `auto`        | _(Optional, commented by default)_ Network monitoring mode in the Monitor tab (`auto`, `app_http`, `container_nic`, `host_nic`). |
+| `NET_INTERFACE`       |      _(empty)_      | _(Optional, commented by default)_ Specific network interface to monitor (e.g. `eth0`). Empty = auto-detect excluding `lo`. |
 | `UPDATE_ON_START`     |       `true`        | When `true`, `start.sh` checks for SteamCMD (`2394010`) updates on server start.                                              |
 
 > All other settings (game, RCON/REST, backups, tasks, Discord, MFA, SMTP/Telegram) are configured directly from the web panel. Optional advanced overrides (`TRUSTED_PROXY_HOPS`, `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGIN`, `BACKUPS_PATH`, `PW_STATE_DIR`, `PW_DB_PATH`) are only needed for special deployments.
