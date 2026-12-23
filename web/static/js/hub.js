@@ -773,14 +773,7 @@
     const id = (document.getElementById("edit-inst-id")?.value || "").trim();
     const inst = id ? findInstance(id) : null;
     const g = Number(document.getElementById("edit-inst-server-port")?.value || (inst && inst.server_port) || 8211);
-    const q = Number((inst && inst.query_port) || 27015);
-    const r = Number((inst && inst.rcon_port) || 25575);
-    const api = Number((inst && inst.rest_api_port) || 8212);
-    snippetEl.textContent =
-      `- "${g}:${g}/udp"     # Juego Palworld\n` +
-      `- "${q}:${q}/udp"     # Query Steam\n` +
-      `- "${r}:${r}/tcp"     # RCON (opcional)\n` +
-      `- "${api}:${api}/tcp"     # REST API (opcional)`;
+    snippetEl.textContent = `- "${g}:${g}/udp"     # Juego Palworld`;
   }
 
   function openEditModal(instanceId) {
@@ -793,6 +786,12 @@
     const pubAddrEl = document.getElementById("edit-inst-public-address");
     if (pubAddrEl) pubAddrEl.value = inst.public_address || "";
     document.getElementById("edit-inst-max-players").value = inst.max_players || 32;
+    const cpuEl = document.getElementById("edit-inst-cpu-limit");
+    const memEl = document.getElementById("edit-inst-mem-limit-gb");
+    const diskEl = document.getElementById("edit-inst-disk-quota-gb");
+    if (cpuEl) cpuEl.value = inst.cpu_limit ? String(inst.cpu_limit) : "";
+    if (memEl) memEl.value = inst.mem_limit_gb ? String(inst.mem_limit_gb) : "";
+    if (diskEl) diskEl.value = inst.disk_quota_gb ? String(inst.disk_quota_gb) : "";
     updatePlayitComposeSnippet();
     modal.style.display = "flex";
   }
@@ -811,11 +810,17 @@
     ev.preventDefault();
     const id = (document.getElementById("edit-inst-id").value || "").trim();
     if (!id) return;
+    const cpuRaw = (document.getElementById("edit-inst-cpu-limit")?.value || "").trim();
+    const memRaw = (document.getElementById("edit-inst-mem-limit-gb")?.value || "").trim();
+    const diskRaw = (document.getElementById("edit-inst-disk-quota-gb")?.value || "").trim();
     const payload = {
       name: (document.getElementById("edit-inst-name").value || "").trim(),
       server_port: Number(document.getElementById("edit-inst-server-port").value),
       public_address: (document.getElementById("edit-inst-public-address")?.value || "").trim(),
-      max_players: Number(document.getElementById("edit-inst-max-players").value)
+      max_players: Number(document.getElementById("edit-inst-max-players").value),
+      cpu_limit: cpuRaw === "" ? 0 : Number(cpuRaw),
+      mem_limit_gb: memRaw === "" ? 0 : Number(memRaw),
+      disk_quota_gb: diskRaw === "" ? 0 : Number(diskRaw)
     };
 
     const btn = document.getElementById("btn-edit-inst-save");

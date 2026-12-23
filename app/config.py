@@ -455,6 +455,14 @@ class Settings:
 
     @property
     def cpu_limit(self) -> Optional[float]:
+        rt_val = self.runtime_config.get("cpu_limit") if isinstance(self.runtime_config, dict) else None
+        if rt_val not in (None, "", 0, "0"):
+            try:
+                v = float(rt_val)
+                if v > 0:
+                    return round(v, 2)
+            except Exception:
+                pass
         raw = os.getenv("CPU_LIMIT", "").strip()
         if not raw:
             return None
@@ -466,10 +474,23 @@ class Settings:
 
     @property
     def mem_limit_bytes(self) -> Optional[int]:
+        rt_val = self.runtime_config.get("mem_limit_gb") if isinstance(self.runtime_config, dict) else None
+        if rt_val not in (None, "", 0, "0"):
+            parsed = self.parse_mem_limit_bytes(str(rt_val))
+            if parsed and parsed > 0:
+                return parsed
         return self.parse_mem_limit_bytes(os.getenv("MEM_LIMIT", os.getenv("MEMORY_LIMIT", "")))
 
     @property
     def disk_quota_gb(self) -> float:
+        rt_val = self.runtime_config.get("disk_quota_gb") if isinstance(self.runtime_config, dict) else None
+        if rt_val not in (None, "", 0, "0"):
+            try:
+                v = float(rt_val)
+                if v > 0:
+                    return v
+            except Exception:
+                pass
         raw = os.getenv("DISK_QUOTA_GB", os.getenv("MAX_DISK_GB", "")).strip()
         if not raw:
             return 0.0

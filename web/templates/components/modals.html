@@ -474,6 +474,25 @@
         <div style="font-size: 0.72rem; color: var(--text-dim); margin-top: 4px; line-height: 1.35;" data-i18n="hub.edit_public_addr_hint">IP pública o túnel Playit.gg (host:puerto) para conectar en Palworld y mostrar en el Hub, barra lateral y Discord.</div>
       </div>
 
+      <div style="border-top: 1px solid var(--border-color); padding-top: 12px;">
+        <div style="font-size: 0.78rem; font-weight: 600; color: var(--text-muted); margin-bottom: 8px;" data-i18n="hub.edit_resources_title">Recursos del Contenedor (opcional):</div>
+        <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" for="edit-inst-cpu-limit" data-i18n="hub.edit_cpu_limit" style="font-size: 0.76rem; display: block; margin-bottom: 4px;">CPU (vCPU)</label>
+            <input type="number" class="form-input" id="edit-inst-cpu-limit" step="0.5" min="0" max="256" placeholder="env" style="width: 100%; font-size: 0.84rem;">
+          </div>
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" for="edit-inst-mem-limit-gb" data-i18n="hub.edit_mem_limit" style="font-size: 0.76rem; display: block; margin-bottom: 4px;">RAM (GB)</label>
+            <input type="number" class="form-input" id="edit-inst-mem-limit-gb" step="0.5" min="0" max="1024" placeholder="env" style="width: 100%; font-size: 0.84rem;">
+          </div>
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" for="edit-inst-disk-quota-gb" data-i18n="hub.edit_disk_quota" style="font-size: 0.76rem; display: block; margin-bottom: 4px;">Disco (GB)</label>
+            <input type="number" class="form-input" id="edit-inst-disk-quota-gb" step="1" min="0" max="100000" placeholder="env" style="width: 100%; font-size: 0.84rem;">
+          </div>
+        </div>
+        <div style="font-size: 0.7rem; color: var(--text-dim); margin-top: 5px; line-height: 1.35;" data-i18n="hub.edit_resources_hint">Vacío o 0 usa las variables de entorno del contenedor (CPU_LIMIT, MEM_LIMIT, DISK_QUOTA_GB).</div>
+      </div>
+
       <details style="border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-card); padding: 8px 12px;">
         <summary style="cursor: pointer; font-size: 0.78rem; font-weight: 600; color: var(--accent-info); user-select: none;">
           Guía rápida: puertos para IP directa o túnel Playit.gg

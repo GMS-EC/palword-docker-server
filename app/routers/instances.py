@@ -66,6 +66,9 @@ class InstanceUpdateRequest(BaseModel):
     max_players: Optional[int] = Field(default=None, ge=1, le=500)
     public_address: Optional[str] = Field(default=None, max_length=255)
     public_query_address: Optional[str] = Field(default=None, max_length=255)
+    cpu_limit: Optional[float] = Field(default=None, ge=0, le=256)
+    mem_limit_gb: Optional[float] = Field(default=None, ge=0, le=1024)
+    disk_quota_gb: Optional[float] = Field(default=None, ge=0, le=100000)
     enabled: Optional[bool] = None
 
 
@@ -126,10 +129,20 @@ async def api_list_instances(request: Request):
     items = instance_registry.list_runtimes()
     if accessible is not None and WILDCARD_PERMISSION not in accessible:
         items = [it for it in items if it.get("id") in accessible]
+    rt_cfg = settings.runtime_config if isinstance(settings.runtime_config, dict) else {}
+    cur_cpu = rt_cfg.get("cpu_limit") or settings.cpu_limit
+    cur_mem_gb = rt_cfg.get("mem_limit_gb") or (
+        round(settings.mem_limit_bytes / (1024 ** 3), 2) if settings.mem_limit_bytes else None
+    )
+    cur_disk_gb = rt_cfg.get("disk_quota_gb") or (settings.disk_quota_gb if settings.disk_quota_gb > 0 else None)
+
     for it in items:
         st = process_manager.get_status(it["id"])
         it["status"] = st
         it["is_installed"] = process_manager.is_installed(it["id"])
+        it["cpu_limit"] = cur_cpu
+        it["mem_limit_gb"] = cur_mem_gb
+        it["disk_quota_gb"] = cur_disk_gb
         if st == "RUNNING":
             metrics = metrics_manager.get_current_metrics()
             it["players_online"] = len(player_manager._current_online)
@@ -293,6 +306,14 @@ async def api_update_instance(instance_id: str, req: InstanceUpdateRequest):
     if rt is None:
         raise HTTPException(status_code=404, detail="Instancia no encontrada.")
     updates = req.model_dump(exclude_unset=True)
+    resource_updates: Dict[str, Any] = {}
+    for rkey in ("cpu_limit", "mem_limit_gb", "disk_quota_gb"):
+        if rkey in updates:
+            val = updates.pop(rkey)
+            resource_updates[rkey] = float(val) if (val is not None and float(val) > 0) else None
+    if resource_updates:
+        settings.save_runtime_config(resource_updates)
+
     if "public_address" in updates:
         updates["public_address"] = _sanitize_public_address(updates["public_address"])
     if "public_query_address" in updates:
