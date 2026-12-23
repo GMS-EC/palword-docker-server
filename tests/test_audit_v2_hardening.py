@@ -364,6 +364,55 @@ class TestAuditV2Hardening(unittest.TestCase):
             process_manager.status = orig_status
             process_manager._install_task = orig_task
 
+    def test_sessions_clear_revoked_and_admin_mfa_reset(self) -> None:
+        c_owner = self._client_as(self.owner_tok)
+        c_admin = self._client_as(self.admin_tok)
+        c_viewer = self._client_as(self.viewer_tok)
+
+        # 1. Record & revoke sessions, then clear-revoked must return 200 (not 405)
+        db.record_user_session(int(self.owner["id"]), self.owner_tok, method="passkey")
+        other_tok = create_session_token("owner_h", user_id=self.owner["id"], role="owner", token_version=self.owner["token_version"])
+        db.record_user_session(int(self.owner["id"]), other_tok, method="password")
+        r_rev = c_owner.post("/api/auth/sessions/revoke-others")
+        self.assertEqual(r_rev.status_code, 200)
+        self.assertEqual(r_rev.json().get("revoked_count"), 1)
+        r_clr = c_owner.post("/api/auth/sessions/clear-revoked")
+        self.assertEqual(r_clr.status_code, 200)
+        self.assertEqual(r_clr.json().get("deleted_count"), 1)
+        # Revoked token stays blocked via revoked_tokens table
+        self.assertTrue(db.is_session_revoked_by_token(other_tok))
+
+        # 2. 2FA setup returns both qr_svg and qr_data_uri
+        r_setup = c_owner.post("/api/auth/2fa/setup")
+        self.assertEqual(r_setup.status_code, 200)
+        self.assertIn("qr_data_uri", r_setup.json())
+        self.assertIn("qr_svg", r_setup.json())
+
+        # 3. Owner/Admin can disable own 2FA with force=True; non-admin cannot without proof
+        secret = generate_totp_secret()
+        db.enable_user_totp(int(self.owner["id"]), secret, [])
+        r_dis_owner = c_owner.post("/api/auth/2fa/disable", json={"password": "", "code": "", "force": True})
+        self.assertEqual(r_dis_owner.status_code, 200)
+        self.assertFalse(db.get_user_mfa_state(int(self.owner["id"]))["totp_enabled"])
+
+        db.enable_user_totp(int(self.viewer["id"]), secret, [])
+        r_dis_v_fail = c_viewer.post("/api/auth/2fa/disable", json={"password": "", "code": "", "force": True})
+        self.assertEqual(r_dis_v_fail.status_code, 400)
+
+        # 4. Admin can disable viewer's 2FA and delete viewer's passkeys, but gets 403 on owner
+        db.add_user_passkey(int(self.viewer["id"]), "cred_v_1", "pub_v_1", 0, "YubiKey")
+        r_adm_2fa = c_admin.post(f"/api/users/{self.viewer['id']}/2fa/disable")
+        self.assertEqual(r_adm_2fa.status_code, 200)
+        self.assertFalse(db.get_user_mfa_state(int(self.viewer["id"]))["totp_enabled"])
+        r_adm_pk = c_admin.delete(f"/api/users/{self.viewer['id']}/passkeys")
+        self.assertEqual(r_adm_pk.status_code, 200)
+        self.assertEqual(r_adm_pk.json().get("deleted_count"), 1)
+
+        r_adm_owner = c_admin.post(f"/api/users/{self.owner['id']}/2fa/disable")
+        self.assertEqual(r_adm_owner.status_code, 403)
+        r_adm_owner_pk = c_admin.delete(f"/api/users/{self.owner['id']}/passkeys")
+        self.assertEqual(r_adm_owner_pk.status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

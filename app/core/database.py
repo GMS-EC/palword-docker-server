@@ -2311,6 +2311,14 @@ class PalDatabase:
             )
             return int(cur.rowcount or 0) > 0
 
+    def delete_all_user_passkeys(self, user_id: int) -> int:
+        with self._connection(write=True) as conn:
+            cur = conn.execute(
+                "DELETE FROM user_passkeys WHERE user_id = ?",
+                (int(user_id),),
+            )
+            return int(cur.rowcount or 0)
+
     # Active User Sessions
     @staticmethod
     def _row_to_user_session(row: sqlite3.Row) -> Dict[str, Any]:
@@ -2487,6 +2495,16 @@ class PalDatabase:
                     "INSERT OR REPLACE INTO revoked_tokens (token_hash, expires_at, created_at) VALUES (?, ?, ?)",
                     (str(r["token_hash"]), float(r["expires_at"] or 0) or default_exp, now_ts),
                 )
+            return int(cur.rowcount or 0)
+
+    def clear_revoked_user_sessions(self, user_id: int) -> int:
+        uid = int(user_id)
+        now_ts = time.time()
+        with self._connection(write=True) as conn:
+            cur = conn.execute(
+                "DELETE FROM user_sessions WHERE user_id = ? AND (revoked = 1 OR (expires_at > 0 AND expires_at <= ?))",
+                (uid, now_ts),
+            )
             return int(cur.rowcount or 0)
 
     def clear_revoked_user_sessions(self, user_id: int) -> int:

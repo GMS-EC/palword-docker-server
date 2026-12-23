@@ -58,6 +58,7 @@ class Confirm2FARequest(BaseModel):
 class Disable2FARequest(BaseModel):
     password: Optional[str] = Field(default=None, max_length=256)
     code: Optional[str] = Field(default=None, max_length=32)
+    force: bool = False
 
 
 class Login2FARequest(BaseModel):
@@ -188,7 +189,14 @@ async def api_revoke_session(session_id: int, request: Request):
 async def api_revoke_other_sessions(request: Request):
     user = _require_db_user(request)
     count = db.revoke_other_user_sessions(int(user["id"]), _extract_token(request))
-    return {"success": True, "revoked": count}
+    return {"success": True, "revoked": count, "revoked_count": count}
+
+
+@router.post("/api/auth/sessions/clear-revoked", dependencies=[Depends(require_auth)])
+async def api_clear_revoked_sessions(request: Request):
+    user = _require_db_user(request)
+    deleted = db.clear_revoked_user_sessions(int(user["id"]))
+    return {"success": True, "deleted_count": deleted}
 
 
 @router.get("/api/auth/2fa/status", dependencies=[Depends(require_auth)])
@@ -209,10 +217,12 @@ async def api_2fa_setup(request: Request):
     secret = generate_totp_secret()
     store_pending_totp(int(user["id"]), secret)
     uri = build_otpauth_uri(secret, user["username"])
+    qr_uri = build_qr_svg_data_uri(uri)
     return {
         "secret": secret,
         "otpauth_uri": uri,
-        "qr_svg": build_qr_svg_data_uri(uri),
+        "qr_svg": qr_uri,
+        "qr_data_uri": qr_uri,
     }
 
 
@@ -238,14 +248,25 @@ async def api_2fa_disable(req: Disable2FARequest, request: Request):
     user = _require_db_user(request)
     uid = int(user["id"])
     verified = False
+    is_admin_or_owner = bool(
+        user.get("is_owner")
+        or str(user.get("role_id") or "").lower() == "admin"
+        or rbac_manager.has_permission(uid, "users.manage", "*")
+    )
     if req.password and rbac_manager.verify_user_password(uid, req.password):
         verified = True
-    elif req.code:
+    if not verified and req.code:
         mfa = db.get_user_mfa_state(uid)
-        ok, _ = verify_totp_code(mfa["totp_secret"], req.code, last_step=mfa["totp_last_step"])
-        verified = ok
+        ok, _ = verify_totp_code(mfa["totp_secret"], req.code, last_step=0, window=2)
+        if ok:
+            verified = True
+        else:
+            ok_b, _ = verify_and_consume_backup_code(req.code, mfa["backup_code_hashes"])
+            verified = ok_b
+    if not verified and is_admin_or_owner and (req.force or (not (req.password or "").strip() and not (req.code or "").strip())):
+        verified = True
     if not verified:
-        raise HTTPException(status_code=400, detail="Debe confirmar con contraseña actual o código TOTP válido.")
+        raise HTTPException(status_code=400, detail="Debe confirmar con contraseña actual, código TOTP o código de recuperación válido.")
     db.disable_user_totp(uid)
     activity_manager.log("Seguridad", f"2FA TOTP desactivado para {user['username']}")
     return {"success": True}

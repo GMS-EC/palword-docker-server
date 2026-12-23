@@ -17,8 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Iconos PNG para PWA (iOS/Android)**: generados `apple-touch-icon.png` (`180×180`), `icon-192.png` (`192×192`) e `icon-512.png` (`512×512`) desde `web/static/img/logo.svg`, integrados en `base.html`, `manifest.json` y `sw.js`.
 
+### Fixed
+- **2FA, Passkeys y sesiones en cuenta/usuarios**:
+  - Añadido endpoint `POST /api/auth/sessions/clear-revoked` (corrige error `405 Method Not Allowed` al pulsar *Limpiar cerradas*) y devuelto `revoked_count` en `POST /api/auth/sessions/revoke-others`.
+  - Corregido el renderizado del QR en `POST /api/auth/2fa/setup` (`qr_data_uri` + `qr_svg`) y flexibilizada la desactivación en `POST /api/auth/2fa/disable` (acepta contraseña, TOTP con `window=2`, códigos de recuperación o desactivación directa para `owner`/`admin` con confirmación).
+  - Añadidos controles administrativos de seguridad en el modal **Editar Usuario** (`POST /api/users/{id}/2fa/disable` y `DELETE /api/users/{id}/passkeys`, protegidos por `_guard_owner_target`).
+
 ### Changed
-- **Documentación y Compose**: actualizados `README.md` (ES/EN) y `docker-compose.yml` para documentar `TRUST_PROXY_HEADERS`, `UPDATE_ON_START`, y dejar `NET_METRICS_MODE` / `NET_INTERFACE` comentadas por defecto.
+- **Documentación y Compose**: actualizados `README.md` (ES/EN) para reflejar la arquitectura multi-instancia con Hub centralizado y `docker-compose.yml` para documentar `TRUST_PROXY_HEADERS`, `UPDATE_ON_START` y dejar `NET_METRICS_MODE` / `NET_INTERFACE` comentadas por defecto.
 
 ### Removed
 - Eliminada plantilla huérfana `web/templates/tabs/mods.html`, archivo muerto `web/static/js/installer.js` y referencias residuales en `.dockerignore` / `.gitignore`.

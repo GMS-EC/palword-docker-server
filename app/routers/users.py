@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from app.core.activity_manager import activity_manager
+from app.core.database import db
 from app.core.instance_context import get_current_instance_id
 from app.core.rbac_manager import (
     AntiLockoutError,
@@ -77,6 +78,16 @@ def _is_actor_owner(actor: Dict[str, Any]) -> bool:
 def _format_user_response(user: Dict[str, Any]) -> Dict[str, Any]:
     safe = sanitize_user(user) or {}
     safe["instance_members"] = list(safe.get("memberships") or [])
+    uid = safe.get("id")
+    if uid is not None:
+        try:
+            mfa_st = db.get_user_mfa_state(int(uid))
+            safe["mfa"] = {
+                "totp_enabled": bool(mfa_st.get("totp_enabled")),
+                "passkeys_count": int(mfa_st.get("passkeys_count", 0)),
+            }
+        except Exception:
+            safe["mfa"] = {"totp_enabled": False, "passkeys_count": 0}
     return safe
 
 
@@ -270,6 +281,30 @@ async def api_revoke_user_sessions(user_id: int, request: Request):
         raise HTTPException(status_code=404, detail="Usuario no encontrado.")
     activity_manager.log("RBAC", f"Sesiones revocadas para usuario ID {user_id}")
     return {"success": True, "token_version": new_tv}
+
+
+@router.post("/api/users/{user_id}/2fa/disable")
+async def api_admin_disable_user_2fa(user_id: int, request: Request):
+    actor = _get_actor_or_401(request)
+    _guard_owner_target(actor, user_id)
+    target = rbac_manager.get_user(user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="Usuario no encontrado.")
+    db.disable_user_totp(int(user_id))
+    activity_manager.log("Seguridad", f"2FA desactivado por administrador para usuario: {target['username']}")
+    return {"success": True}
+
+
+@router.delete("/api/users/{user_id}/passkeys")
+async def api_admin_clear_user_passkeys(user_id: int, request: Request):
+    actor = _get_actor_or_401(request)
+    _guard_owner_target(actor, user_id)
+    target = rbac_manager.get_user(user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="Usuario no encontrado.")
+    deleted = db.delete_all_user_passkeys(int(user_id))
+    activity_manager.log("Seguridad", f"Passkeys eliminados por administrador para usuario: {target['username']} ({deleted})")
+    return {"success": True, "deleted_count": deleted}
 
 
 @router.delete("/api/users/{user_id}")

@@ -5,7 +5,7 @@
     </td>
     <td valign="middle">
       <h2>🎮 Palworld Dedicated Server & Web Manager in Docker</h2>
-      <p><strong>Panel web ultra-ligero y automatizado para administrar una única instancia dedicada de servidor de Palworld.</strong></p>
+      <p><strong>Panel web ultra-ligero y automatizado con Hub multi-instancia para administrar servidores dedicados de Palworld en Docker.</strong></p>
       <p>
         <a href="https://hub.docker.com/r/marcusm99/palword-docker-server"><img src="https://img.shields.io/badge/docker%20hub-marcusm99%2Fpalword--docker--server-0db7ed?style=flat-square&logo=docker" alt="Docker Hub" /></a>
         <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL%20v3-007ec6?style=flat-square" alt="License" /></a>
@@ -26,15 +26,15 @@
 
 ## 🇪🇸 Versión en Español
 
-### 💡 ¿Por qué Palworld Server Manager? (Arquitectura de Instancia Única)
+### 💡 ¿Por qué Palworld Server Manager? (Arquitectura Ultra-Ligera Multi-Instancia)
 
 Los paneles genéricos de gestión de juegos como **Pterodactyl** o **AMP** fueron diseñados para alojar decenas de servidores concurrentes en granjas de nodos. Por esa razón, requieren complejas bases de datos relacionales (MySQL/PostgreSQL), colas de mensajería (Redis/Celery), demonios en segundo plano y múltiples microservicios que consumen entre **500 MB y más de 1.2 GB de memoria RAM en reposo**, incluso antes de descargar o arrancar el servidor del juego.
 
 En un juego exigente como **Palworld**, desarrollado en Unreal Engine 5 donde el servidor dedicado requiere de forma recomendada entre **8 GB y 16 GB de RAM** para sostener mundos con construcciones masivas y decenas de jugadores, desperdiciar gigabytes en middleware es inaceptable.
 
-**Palworld Server Manager fue diseñado bajo una filosofía intencionalmente distinta: 1 Contenedor = 1 Servidor Dedicado.**
+**Palworld Server Manager fue diseñado bajo una filosofía intencionalmente distinta: un único contenedor ligero capaz de gestionar uno o múltiples servidores de Palworld desde un Hub centralizado, sin middleware pesado.**
 
-Al enfocarse exclusivamente en mantener y optimizar **una única instancia de servidor por contenedor**:
+Al integrar el panel y el gestor multi-instancia directamente en un solo proceso asíncrono sin dependencias externas:
 
 - **Cero bases de datos externas**: Todo el estado, usuarios RBAC, sesiones, tareas y webhooks se persisten localmente en **SQLite WAL** (`data/.pw_state/palworldmanager.db`) con secretos cifrados (`enc1$`).
 - **Sin intermediarios pesados**: El panel corre en un único proceso asíncrono en Python con FastAPI y Uvicorn.
@@ -237,15 +237,15 @@ python -m compileall app
 
 ## 🇬🇧 English Version
 
-### 💡 Why Palworld Server Manager? (Single-Instance Dedicated Architecture)
+### 💡 Why Palworld Server Manager? (Ultra-Lightweight Multi-Instance Architecture)
 
 Traditional game hosting control panels such as **Pterodactyl** or **AMP** were architected to host dozens of multi-game servers across node clusters. Because of that design, they mandate heavy relational databases (MySQL/PostgreSQL), background worker queues (Redis/Celery), and multiple distributed daemons that consume between **500 MB and over 1.2 GB of idle RAM** before any game server is even installed or launched.
 
 In a resource-intensive game like **Palworld**, powered by Unreal Engine 5 where a dedicated server requires between **8 GB and 16 GB of RAM** to sustain massive bases and concurrent players, wasting gigabytes on management middleware is unacceptable.
 
-**Palworld Server Manager was deliberately built under a different philosophy: 1 Container = 1 Dedicated Server.**
+**Palworld Server Manager was deliberately built under a different philosophy: a single lightweight container capable of managing one or multiple isolated Palworld servers from a unified Hub, with zero heavy middleware.**
 
-By focusing strictly on hosting, maintaining, and optimizing **a single server instance per container**:
+By running the web panel and multi-instance manager inside a single asynchronous process without external dependencies:
 
 - **Zero external database dependencies**: All state, RBAC users, sessions, tasks, and webhooks are persisted locally in **SQLite WAL** (`data/.pw_state/palworldmanager.db`) with encrypted secrets (`enc1$`).
 - **No bloated middleware**: Runs as a single asynchronous Python process powered by FastAPI and Uvicorn.

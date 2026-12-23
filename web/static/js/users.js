@@ -1002,7 +1002,89 @@
         renderPermissionCheckboxes("user-form-permissions-list", [], { disabled: true });
         updateOverrideCheckboxesState();
 
+        const mfaSection = document.getElementById("user-form-mfa-section");
+        if (mfaSection) mfaSection.style.display = "none";
+
         openModal("modal-user-form");
+    }
+
+    function syncEditUserMfaSection(user) {
+        const mfaSection = document.getElementById("user-form-mfa-section");
+        if (!mfaSection) return;
+        const mfa = (user && user.mfa) || {};
+        const totpEnabled = Boolean(mfa.totp_enabled);
+        const pkCount = Number(mfa.passkeys_count || 0);
+        mfaSection.style.display = "";
+
+        const status2fa = document.getElementById("user-form-2fa-status");
+        if (status2fa) {
+            status2fa.textContent = totpEnabled
+                ? tr("users.form_mfa_enabled", null, "Activado")
+                : tr("users.form_mfa_disabled", null, "Desactivado");
+            status2fa.style.color = totpEnabled ? "#3fb950" : "var(--text-dim)";
+        }
+        const btn2fa = document.getElementById("btn-user-form-disable-2fa");
+        if (btn2fa) btn2fa.disabled = !totpEnabled;
+
+        const statusPk = document.getElementById("user-form-passkeys-status");
+        if (statusPk) {
+            statusPk.textContent = String(pkCount);
+            statusPk.style.color = pkCount > 0 ? "#58a6ff" : "var(--text-dim)";
+        }
+        const btnPk = document.getElementById("btn-user-form-clear-passkeys");
+        if (btnPk) btnPk.disabled = pkCount <= 0;
+    }
+
+    async function adminDisableEditedUser2fa() {
+        const uid = state.editingUserId;
+        if (!uid) return false;
+        const username = document.getElementById("user-form-username")?.value || String(uid);
+        const ok = await confirmAction({
+            title: tr("users.form_mfa_disable_2fa", null, "Desactivar 2FA"),
+            message: tr("users.confirm_admin_disable_2fa", { username }, `¿Desactivar la autenticación 2FA (TOTP) de "${username}"?`),
+            confirmText: tr("users.form_mfa_disable_2fa", null, "Desactivar 2FA"),
+            danger: true
+        });
+        if (!ok) return false;
+        const res = await apiRequest(`/api/users/${encodeURIComponent(uid)}/2fa/disable`, { method: "POST" });
+        if (!res.ok) {
+            setBoxError("user-form-error", formatApiError(res.data, res.status));
+            return false;
+        }
+        notify(tr("users.toast_admin_2fa_disabled", null, "2FA del usuario desactivado."), "success");
+        await loadUsers();
+        const updated = state.users.find((u) => String(u.id) === String(uid));
+        if (updated) syncEditUserMfaSection(updated);
+        if (state.authContext && state.authContext.user && String(state.authContext.user.id) === String(uid)) {
+            await loadMyAccountSecurityData();
+        }
+        return true;
+    }
+
+    async function adminClearEditedUserPasskeys() {
+        const uid = state.editingUserId;
+        if (!uid) return false;
+        const username = document.getElementById("user-form-username")?.value || String(uid);
+        const ok = await confirmAction({
+            title: tr("users.form_mfa_clear_passkeys", null, "Eliminar Passkeys"),
+            message: tr("users.confirm_admin_clear_passkeys", { username }, `¿Eliminar todos los Passkeys registrados de "${username}"?`),
+            confirmText: tr("modal.delete", null, "Eliminar"),
+            danger: true
+        });
+        if (!ok) return false;
+        const res = await apiRequest(`/api/users/${encodeURIComponent(uid)}/passkeys`, { method: "DELETE" });
+        if (!res.ok) {
+            setBoxError("user-form-error", formatApiError(res.data, res.status));
+            return false;
+        }
+        notify(tr("users.toast_admin_passkeys_cleared", null, "Passkeys del usuario eliminados."), "success");
+        await loadUsers();
+        const updated = state.users.find((u) => String(u.id) === String(uid));
+        if (updated) syncEditUserMfaSection(updated);
+        if (state.authContext && state.authContext.user && String(state.authContext.user.id) === String(uid)) {
+            await loadMyAccountSecurityData();
+        }
+        return true;
     }
 
     function openEditUserModal(user) {
@@ -1073,6 +1155,7 @@
             { disabled: !Array.isArray(overrideList) }
         );
         updateOverrideCheckboxesState();
+        syncEditUserMfaSection(user);
 
         openModal("modal-user-form");
     }
@@ -1469,6 +1552,8 @@
         on("user-form", "submit", submitUserForm);
         on("btn-user-form-close", "click", () => closeModal("modal-user-form"));
         on("btn-user-form-cancel", "click", () => closeModal("modal-user-form"));
+        on("btn-user-form-disable-2fa", "click", adminDisableEditedUser2fa);
+        on("btn-user-form-clear-passkeys", "click", adminClearEditedUserPasskeys);
         on("user-scope-all", "change", updateScopeVisibility);
         on("user-scope-specific", "change", updateScopeVisibility);
         on("user-form-override-toggle", "change", updateOverrideCheckboxesState);
@@ -1769,8 +1854,9 @@
         if (setupBox) setupBox.style.display = "flex";
         if (secEl) secEl.textContent = res.data.secret || "-";
         if (qrImg) {
-            if (res.data.qr_data_uri) {
-                qrImg.src = res.data.qr_data_uri;
+            const qrSrc = res.data.qr_data_uri || res.data.qr_svg;
+            if (qrSrc) {
+                qrImg.src = qrSrc;
                 qrImg.style.display = "block";
             } else {
                 qrImg.style.display = "none";
@@ -1818,13 +1904,25 @@
     async function disableMyAccount2fa() {
         setBoxError("my-account-2fa-error", "");
         const val = (document.getElementById("my-account-2fa-disable-pwd")?.value || "").trim();
+        const isAdminOrOwner = isOwnerActor() || canManageUsers();
+        let forceDisable = false;
         if (!val) {
-            setBoxError("my-account-2fa-error", tr("my_account.2fa_disable_required", null, "Ingresa tu contraseña actual o un código 2FA para desactivar."));
-            return false;
+            if (!isAdminOrOwner) {
+                setBoxError("my-account-2fa-error", tr("my_account.2fa_disable_required", null, "Ingresa tu contraseña actual o un código 2FA para desactivar."));
+                return false;
+            }
+            const ok = await confirmAction({
+                title: tr("users.form_mfa_disable_2fa", null, "Desactivar 2FA"),
+                message: tr("my_account.2fa_disable_confirm_admin", null, "¿Desactivar la autenticación en dos pasos (2FA) de tu cuenta?"),
+                confirmText: tr("users.form_mfa_disable_2fa", null, "Desactivar 2FA"),
+                danger: true
+            });
+            if (!ok) return false;
+            forceDisable = true;
         }
         const res = await apiRequest("/api/auth/2fa/disable", {
             method: "POST",
-            body: { password: val, code: val }
+            body: { password: val, code: val, force: forceDisable }
         });
         if (!res.ok) {
             setBoxError("my-account-2fa-error", formatApiError(res.data, res.status));

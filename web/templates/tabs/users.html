@@ -184,6 +184,26 @@
           </div>
           <div id="user-form-permissions-list" style="display: flex; flex-direction: column; gap: 10px; opacity: 0.55;"></div>
         </div>
+        <!-- Seguridad MFA / Passkeys del usuario (solo al editar) -->
+        <div id="user-form-mfa-section" style="display: none; padding: 12px 14px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-input);">
+          <div style="font-size: 0.82rem; font-weight: 600; color: var(--text-main); margin-bottom: 10px;" data-i18n="users.form_mfa_title">Seguridad de la cuenta (2FA / Passkeys)</div>
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <div style="font-size: 0.8rem; color: var(--text-muted);">
+                <span>2FA (TOTP):</span>
+                <strong id="user-form-2fa-status" style="color: var(--text-main); margin-left: 4px;">-</strong>
+              </div>
+              <button type="button" class="btn btn-danger" id="btn-user-form-disable-2fa" style="padding: 5px 10px; font-size: 0.76rem;" data-i18n="users.form_mfa_disable_2fa">Desactivar 2FA</button>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <div style="font-size: 0.8rem; color: var(--text-muted);">
+                <span>Passkeys:</span>
+                <strong id="user-form-passkeys-status" style="color: var(--text-main); margin-left: 4px;">0</strong>
+              </div>
+              <button type="button" class="btn btn-danger" id="btn-user-form-clear-passkeys" style="padding: 5px 10px; font-size: 0.76rem;" data-i18n="users.form_mfa_clear_passkeys">Eliminar Passkeys</button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="modal-footer" style="padding: 14px 20px; border-top: 1px solid var(--border-color); display: flex; justify-content: flex-end; gap: 10px;">
