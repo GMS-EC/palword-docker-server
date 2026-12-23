@@ -2,6 +2,31 @@
 const LoginApp = {
   countdownInterval: null,
   remainingSeconds: 0,
+  pendingMfaToken: '',
+
+  _t(key, fallback) {
+    if (window.I18n && typeof window.I18n.t === 'function') {
+      const val = window.I18n.t(key, fallback);
+      if (val && val !== key) return val;
+    }
+    return fallback !== undefined ? fallback : key;
+  },
+
+  _b64urlToBuffer(b64url) {
+    const pad = '='.repeat((4 - (b64url.length % 4)) % 4);
+    const b64 = (b64url + pad).replace(/-/g, '+').replace(/_/g, '/');
+    const raw = atob(b64);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return bytes.buffer;
+  },
+
+  _bufferToB64url(buf) {
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.byteLength; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  },
 
   init() {
     const loginCard = document.getElementById('login-card');
@@ -27,6 +52,11 @@ const LoginApp = {
     const expiredEl = document.getElementById('login-expired-msg');
     if (expiredEl && isExpired) {
       expiredEl.style.display = 'flex';
+    }
+
+    const pkSection = document.getElementById('login-passkey-section');
+    if (pkSection && !window.PublicKeyCredential) {
+      pkSection.style.display = 'none';
     }
 
     // Delay focus so mobile password managers (Bitwarden, etc.) have time
@@ -86,6 +116,20 @@ const LoginApp = {
 
       const data = await res.json().catch(() => ({}));
 
+      if (res.status === 200 && (data.status === 'mfa_required' || data.mfa_required) && data.mfa_token) {
+        this.pendingMfaToken = data.mfa_token;
+        const loginForm = document.getElementById('login-form');
+        const mfaForm = document.getElementById('login-2fa-form');
+        const codeInput = document.getElementById('login-2fa-code');
+        if (loginForm) loginForm.style.display = 'none';
+        if (mfaForm) mfaForm.style.display = 'block';
+        if (codeInput) {
+          codeInput.value = '';
+          codeInput.focus();
+        }
+        return;
+      }
+
       if (res.status === 200 && data.status === 'success') {
         if (btnIcon) btnIcon.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
         if (btnText) btnText.textContent = 'Acceso concedido';
@@ -122,6 +166,142 @@ const LoginApp = {
         if (btnIcon) btnIcon.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>';
         if (btnText) btnText.textContent = 'Iniciar Sesión';
       }
+    }
+  },
+
+  cancel2FA() {
+    this.pendingMfaToken = '';
+    const loginForm = document.getElementById('login-form');
+    const mfaForm = document.getElementById('login-2fa-form');
+    const errorAlert = document.getElementById('login-error-msg');
+    if (mfaForm) mfaForm.style.display = 'none';
+    if (loginForm) loginForm.style.display = 'block';
+    if (errorAlert) errorAlert.style.display = 'none';
+  },
+
+  async submit2FA(event) {
+    if (event) event.preventDefault();
+    const codeInput = document.getElementById('login-2fa-code');
+    const btn = document.getElementById('btn-login-2fa-submit');
+    const btnText = document.getElementById('btn-login-2fa-text');
+    const errorAlert = document.getElementById('login-error-msg');
+    const code = codeInput ? codeInput.value.trim() : '';
+
+    if (!code || !this.pendingMfaToken) {
+      this.showError(this._t('login_2fa_required', 'Ingresa tu código 2FA.'));
+      return;
+    }
+
+    if (btn) btn.disabled = true;
+    if (btnText) btnText.textContent = this._t('login_verifying', 'Verificando...');
+    if (errorAlert) errorAlert.style.display = 'none';
+
+    try {
+      const res = await fetch('/api/auth/login/2fa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mfa_token: this.pendingMfaToken, code })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.status === 'success') {
+        if (btnText) btnText.textContent = 'Acceso concedido';
+        setTimeout(() => { window.location.href = '/'; }, 250);
+        return;
+      }
+      this.showError(data.detail || this._t('login_2fa_invalid', 'Código 2FA inválido.'));
+      this.shakeCard();
+      if (codeInput) {
+        codeInput.value = '';
+        codeInput.focus();
+      }
+    } catch (err) {
+      this.showError('Error de conexión con el servidor: ' + err.message);
+    } finally {
+      if (btn) btn.disabled = false;
+      if (btnText) btnText.textContent = this._t('login_2fa_submit', 'Verificar 2FA');
+    }
+  },
+
+  async loginWithPasskey() {
+    if (this.remainingSeconds > 0) return;
+    if (!window.PublicKeyCredential || !navigator.credentials || typeof navigator.credentials.get !== 'function') {
+      this.showError(this._t('login_passkey_unsupported', 'Tu navegador o conexión actual (requiere HTTPS/localhost) no soporta Passkeys.'));
+      return;
+    }
+
+    const userInput = document.getElementById('login-username');
+    const pkBtn = document.getElementById('btn-passkey-login');
+    const pkText = document.getElementById('btn-passkey-text');
+    const errorAlert = document.getElementById('login-error-msg');
+    const username = userInput ? userInput.value.trim() : '';
+
+    if (pkBtn) pkBtn.disabled = true;
+    if (pkText) pkText.textContent = this._t('login_passkey_waiting', 'Esperando Passkey...');
+    if (errorAlert) errorAlert.style.display = 'none';
+
+    try {
+      const optRes = await fetch('/api/auth/passkeys/login/options', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: username || null })
+      });
+      const optData = await optRes.json().catch(() => ({}));
+      if (!optRes.ok || !optData.options) {
+        this.showError(optData.detail || this._t('login_passkey_error', 'No se pudo iniciar la autenticación con Passkey.'));
+        return;
+      }
+
+      const publicKey = Object.assign({}, optData.options);
+      publicKey.challenge = this._b64urlToBuffer(publicKey.challenge);
+      if (Array.isArray(publicKey.allowCredentials)) {
+        publicKey.allowCredentials = publicKey.allowCredentials.map((cred) => Object.assign({}, cred, {
+          id: this._b64urlToBuffer(cred.id)
+        }));
+      }
+
+      const assertion = await navigator.credentials.get({ publicKey });
+      if (!assertion || !assertion.response) {
+        this.showError(this._t('login_passkey_cancelled', 'Autenticación con Passkey cancelada.'));
+        return;
+      }
+
+      const credentialPayload = {
+        id: assertion.id,
+        rawId: this._bufferToB64url(assertion.rawId),
+        type: assertion.type,
+        response: {
+          authenticatorData: this._bufferToB64url(assertion.response.authenticatorData),
+          clientDataJSON: this._bufferToB64url(assertion.response.clientDataJSON),
+          signature: this._bufferToB64url(assertion.response.signature),
+          userHandle: assertion.response.userHandle ? this._bufferToB64url(assertion.response.userHandle) : null
+        }
+      };
+
+      const verRes = await fetch('/api/auth/passkeys/login/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          challenge_id: optData.challenge_id,
+          credential: credentialPayload
+        })
+      });
+      const verData = await verRes.json().catch(() => ({}));
+      if (verRes.ok && verData.status === 'success') {
+        if (pkText) pkText.textContent = 'Acceso concedido';
+        setTimeout(() => { window.location.href = '/'; }, 250);
+        return;
+      }
+      this.showError(verData.detail || this._t('login_passkey_error', 'No se pudo verificar la Passkey.'));
+      this.shakeCard();
+    } catch (err) {
+      if (err && err.name === 'NotAllowedError') {
+        this.showError(this._t('login_passkey_cancelled', 'Autenticación con Passkey cancelada o expirada.'));
+      } else {
+        this.showError(this._t('login_passkey_error', 'Error con Passkey: ') + (err.message || err));
+      }
+    } finally {
+      if (pkBtn) pkBtn.disabled = false;
+      if (pkText) pkText.textContent = this._t('login_passkey_btn', 'Iniciar con Passkey');
     }
   },
 

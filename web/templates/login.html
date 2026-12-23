@@ -99,6 +99,58 @@
         </span>
         <span id="btn-login-text" data-i18n="login_submit_btn">Iniciar Sesión</span>
       </button>
+
+      <!-- Passkey (WebAuthn) Sign-in -->
+      <div id="login-passkey-section" style="margin-top: 12px;">
+        <div style="display: flex; align-items: center; gap: 10px; margin: 12px 0; color: var(--text-dim, #6e7681); font-size: 0.76rem;">
+          <span style="flex: 1; height: 1px; background: var(--border-color, #30363d);"></span>
+          <span data-i18n="login_or_divider">o</span>
+          <span style="flex: 1; height: 1px; background: var(--border-color, #30363d);"></span>
+        </div>
+        <button
+          type="button"
+          class="btn btn-outline"
+          id="btn-passkey-login"
+          onclick="LoginApp.loginWithPasskey()"
+          style="width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 14px; font-size: 0.88rem; border-color: var(--border-color, #30363d);"
+          {% if is_locked %}disabled{% endif %}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+          <span id="btn-passkey-text" data-i18n="login_passkey_btn">Iniciar con Passkey</span>
+        </button>
+      </div>
+    </form>
+
+    <!-- 2FA / TOTP Verification Form (shown when account has MFA enabled) -->
+    <form id="login-2fa-form" style="display: none;" onsubmit="LoginApp.submit2FA(event)">
+      <div class="form-group" style="text-align: left; margin-bottom: 16px;">
+        <label class="form-label" for="login-2fa-code" style="font-size: 0.84rem; color: #cbd5e1;" data-i18n="login_2fa_label">Código 2FA (6 dígitos o código de recuperación)</label>
+        <div class="login-input-wrapper">
+          <span class="login-input-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </span>
+          <input
+            type="text"
+            class="form-input login-field"
+            id="login-2fa-code"
+            placeholder="000000"
+            autocomplete="one-time-code"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+          >
+        </div>
+      </div>
+      <button type="submit" class="btn-login-solid" id="btn-login-2fa-submit">
+        <span id="btn-login-2fa-text" data-i18n="login_2fa_submit">Verificar 2FA</span>
+      </button>
+      <button
+        type="button"
+        class="btn btn-outline"
+        style="width: 100%; margin-top: 10px; padding: 9px 14px; font-size: 0.85rem;"
+        onclick="LoginApp.cancel2FA()"
+        data-i18n="login_2fa_back"
+      >Volver</button>
     </form>
 
     <div class="login-footer-text" data-i18n="login_footer_note">

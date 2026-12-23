@@ -872,7 +872,24 @@ async def api_auth_login(req: LoginRequest, request: Request, response: Response
     user = await asyncio.to_thread(_authenticate_credentials, (req.username or "admin").strip(), req.password)
     if not user:
         record_failed_login(client_ip)
-        activity_manager.log("Seguridad", f"Intento fallido de login vía API desde {client_ip}")
+        uname_log = (req.username or "admin").strip().lower()
+        reason = "legacy_mismatch"
+        if rbac_manager.has_users():
+            existing_u = db.get_user_by_username(uname_log)
+            if existing_u is None:
+                reason = "user_not_found"
+            elif not existing_u.get("is_active"):
+                reason = "user_inactive"
+            else:
+                reason = "password_mismatch"
+        logging.getLogger("palworldmanager.auth").warning(
+            "[Auth] Login fallido vía API: user=%r reason=%s ip=%s input_pass_len=%d",
+            uname_log,
+            reason,
+            client_ip,
+            len(req.password or ""),
+        )
+        activity_manager.log("Seguridad", f"Intento fallido de login vía API ({uname_log}: {reason}) desde {client_ip}")
         return JSONResponse(status_code=401, content={"status": "error", "message": "Credenciales incorrectas."})
 
     if not user.get("legacy"):

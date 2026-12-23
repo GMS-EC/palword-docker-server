@@ -433,6 +433,14 @@ class RBACManager:
                         owner_user = self._attach_user_details(db_obj, updated) if updated else None
                 db_obj.set_meta("rbac_last_env_owner_sig", env_sig)
 
+        logger.info(
+            "[RBAC] bootstrap_defaults: env_user=%r env_pass_len=%d users=%d owner_created=%s owner_synced=%s",
+            env_username,
+            len(env_pass_str),
+            db_obj.count_users(),
+            owner_created,
+            owner_synced,
+        )
         return {
             "roles_created": roles_created,
             "owner_created": owner_created,
