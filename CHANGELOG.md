@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Iconos PNG para PWA (iOS/Android)**: generados `apple-touch-icon.png` (`180×180`), `icon-192.png` (`192×192`) e `icon-512.png` (`512×512`) desde `web/static/img/logo.svg`, integrados en `base.html`, `manifest.json` y `sw.js`.
 
+### Changed
+- **Documentación y Compose**: actualizados `README.md` (ES/EN) y `docker-compose.yml` para documentar `TRUST_PROXY_HEADERS`, `UPDATE_ON_START`, y dejar `NET_METRICS_MODE` / `NET_INTERFACE` comentadas por defecto.
+
 ### Removed
 - Eliminada plantilla huérfana `web/templates/tabs/mods.html`, archivo muerto `web/static/js/installer.js` y referencias residuales en `.dockerignore` / `.gitignore`.
 
