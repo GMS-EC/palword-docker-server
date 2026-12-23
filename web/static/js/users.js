@@ -1709,7 +1709,7 @@
         const display_name = (document.getElementById("my-account-display-name")?.value || "").trim();
         const email = (document.getElementById("my-account-email")?.value || "").trim();
         const contact = (document.getElementById("my-account-contact")?.value || "").trim();
-        const res = await apiRequest("/api/auth/me", {
+        const res = await apiRequest("/api/auth/profile", {
             method: "PUT",
             body: { display_name, email, contact }
         });

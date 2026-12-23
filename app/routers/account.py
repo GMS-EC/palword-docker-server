@@ -146,6 +146,7 @@ async def api_auth_me(request: Request):
 
 
 @router.put("/api/auth/profile", dependencies=[Depends(require_auth)])
+@router.put("/api/auth/me", dependencies=[Depends(require_auth)])
 async def api_update_profile(req: UpdateProfileRequest, request: Request):
     user = _require_db_user(request)
     email = req.email.strip()

@@ -190,6 +190,65 @@ class ProcessManager:
 
         return self.status
 
+    _SENTRY_CURL_PREFIXES = (
+        "*   Trying ",
+        "* Connected to ",
+        "* ALPN:",
+        "*  CAfile:",
+        "*  CApath:",
+        "* SSL connection ",
+        "* Server certificate:",
+        "*  subject:",
+        "*  start date:",
+        "*  expire date:",
+        "*  subjectAltName:",
+        "*  issuer:",
+        "*  SSL certificate verify",
+        "* Using HTTP2",
+        "* Copying HTTP/2",
+        "* h2h3 ",
+        "* Using Stream ID:",
+        "* We are completely uploaded",
+        "* old SSL session ID",
+        "* Found bundle for host:",
+        "* Re-using existing connection",
+        "* Connection #",
+        "> POST /api/",
+        "Host: o1291919.ingest.us.sentry.io",
+        "user-agent: sentry.native.unreal",
+        "accept: */*",
+        "x-sentry-auth:",
+        "content-type:application/x-sentry-envelope",
+        "content-length:",
+        "< HTTP/2 ",
+        "< server: nginx",
+        "< date: ",
+        "< content-type: application/json",
+        "< content-length: ",
+        "< retry-after: ",
+        "< x-sentry-",
+        "< vary: origin",
+        "< access-control-",
+        "< cross-origin-resource-policy:",
+        "< strict-transport-security:",
+        "< via: 1.1 google",
+        "< alt-svc: h3=",
+    )
+
+    @classmethod
+    def _is_sentry_curl_noise(cls, line: str) -> bool:
+        """Detecta trazas HTTP/cURL ruidosas emitidas por Sentry dentro de PalServer."""
+        if "ingest.us.sentry.io" in line or "sentry.native.unreal" in line:
+            return True
+        if "Sentry dropped data due to a quota or internal rate limit" in line:
+            return True
+        stripped = line.lstrip()
+        if stripped.startswith("{}") and "Connection #" in line:
+            return True
+        if stripped.startswith(("x-sentry-", "X-Sentry-")):
+            return True
+        return line.startswith(cls._SENTRY_CURL_PREFIXES)
+
     async def broadcast_log(self, message: str) -> None:
         """Añade un log al buffer y lo difunde a todos los clientes web conectados."""
         clean_line = message.rstrip("\r\n")
@@ -198,6 +257,10 @@ class ProcessManager:
 
         # Filtrar consultas periódicas de telemetría REST API para no saturar la consola del servidor
         if "REST accessed endpoint" in clean_line:
+            return
+
+        # Filtrar trazas verbosas de cURL/Sentry del binario oficial de Palworld (ej. HTTP 429 en ingest.us.sentry.io)
+        if self._is_sentry_curl_noise(clean_line):
             return
 
         self.log_buffer.append(clean_line)
@@ -262,7 +325,8 @@ class ProcessManager:
         timeout = 900
 
         while time.time() - start_time < timeout:
-            if not self._is_pal_process_running():
+            managed_alive = self.process is not None and self.process.returncode is None
+            if not managed_alive and not self._is_pal_process_running():
                 if not self._intentional_stop:
                     await self.broadcast_log("[Palworld Server] [AVISO] El proceso del servidor se cerró durante el arranque.")
                 self.status = "OFFLINE"

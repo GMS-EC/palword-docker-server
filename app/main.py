@@ -432,10 +432,39 @@ class RbacMiddleware:
         await self.app(scope, receive, send)
 
 
+class _QuietAccessLogFilter(logging.Filter):
+    """Oculta access logs repetitivos de polling GET 200/304 en la consola de Docker."""
+
+    _QUIET_GET_PATHS = (
+        "/health",
+        "/api/server/status",
+        "/api/instances",
+        "/api/system/monitor",
+        "/api/metrics/current",
+        "/api/metrics/chart",
+        "/api/metrics/history",
+        "/api/players/online",
+        "/api/activity",
+        "/api/auth/status",
+        "/static/",
+    )
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        msg = record.getMessage()
+        if '"GET ' not in msg:
+            return True
+        if not ('" 200' in msg or '" 304' in msg):
+            return True
+        return not any(f'"GET {p}' in msg for p in self._QUIET_GET_PATHS)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    access_logger = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, _QuietAccessLogFilter) for f in access_logger.filters):
+        access_logger.addFilter(_QuietAccessLogFilter())
 
     settings.ensure_persisted_secret_key()
     db.init_schema()
