@@ -74,7 +74,7 @@
 
     <div id="roles-error-box" style="display: none; margin-bottom: 14px; padding: 10px 14px; border-radius: var(--radius-sm); background: rgba(212, 91, 91, 0.12); border: 1px solid rgba(212, 91, 91, 0.4); color: #f8a5a5; font-size: 0.84rem; white-space: pre-line;"></div>
 
-    <div id="roles-list-container" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px;">
+    <div id="roles-list-container" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 14px;">
       <div style="padding: 24px; text-align: center; color: var(--text-dim); border: 1px dashed var(--border-color); border-radius: var(--radius-md);" data-i18n="users.loading_roles">Cargando roles...</div>
     </div>
   </div>
@@ -110,7 +110,7 @@
 
 <!-- Modal Crear / Editar Usuario -->
 <div class="modal-backdrop modal-dialog-backdrop" id="modal-user-form" style="display: none; z-index: 2100;">
-  <div class="modal-box modal-dialog-box" style="max-width: 660px; max-height: 90vh; display: flex; flex-direction: column;">
+  <div class="modal-box modal-dialog-box" style="max-width: 660px; max-height: 90vh; max-height: 90dvh; display: flex; flex-direction: column;">
     <div class="modal-header" style="padding: 16px 20px; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center;">
       <h3 id="user-form-title" style="margin: 0; font-size: 1.05rem; font-weight: 600; color: var(--text-main);" data-i18n="users.modal_user_new">Nuevo Usuario</h3>
       <button type="button" class="action-icon-btn" id="btn-user-form-close" aria-label="Cerrar" data-i18n-aria-label="modal.close">
@@ -229,7 +229,7 @@
 
 <!-- Modal Crear / Editar Rol Personalizado -->
 <div class="modal-backdrop modal-dialog-backdrop" id="modal-role-form" style="display: none; z-index: 2120;">
-  <div class="modal-box modal-dialog-box" style="max-width: 620px; max-height: 90vh; display: flex; flex-direction: column;">
+  <div class="modal-box modal-dialog-box" style="max-width: 620px; max-height: 90vh; max-height: 90dvh; display: flex; flex-direction: column;">
     <div class="modal-header" style="padding: 16px 20px; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center;">
       <h3 id="role-form-title" style="margin: 0; font-size: 1.05rem; font-weight: 600; color: var(--text-main);" data-i18n="users.modal_role_new">Nuevo Rol</h3>
       <button type="button" class="action-icon-btn" id="btn-role-form-close" aria-label="Cerrar" data-i18n-aria-label="modal.close">
