@@ -119,8 +119,15 @@ async def file_upload_init(req: UploadInitRequest):
 
 @router.post("/upload/chunk")
 async def file_upload_chunk(request: Request, upload_id: str = Query(...), offset: int = Query(...)):
-    raw = await request.body()
-    return await asyncio.to_thread(file_manager.write_upload_chunk, upload_id, offset, raw)
+    chunks = bytearray()
+    max_bytes = file_manager._max_chunk_bytes
+    async for part in request.stream():
+        if not part:
+            continue
+        if len(chunks) + len(part) > max_bytes:
+            raise HTTPException(status_code=413, detail="Fragmento excede el tamaño máximo permitido (8 MB).")
+        chunks.extend(part)
+    return await asyncio.to_thread(file_manager.write_upload_chunk, upload_id, offset, bytes(chunks))
 
 
 @router.post("/upload/complete")

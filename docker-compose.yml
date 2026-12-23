@@ -23,6 +23,10 @@ services:
       - TZ=${TZ:-America/Guayaquil}
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
+      - TRUST_PROXY_HEADERS=${TRUST_PROXY_HEADERS:-false}
+      - NET_METRICS_MODE=${NET_METRICS_MODE:-auto}
+      - NET_INTERFACE=${NET_INTERFACE:-}
+      - UPDATE_ON_START=${UPDATE_ON_START:-true}
     volumes:
       # Todo consolidado bajo ./data/ en el host (estado SQLite, binarios/mundos y respaldos)
       - ./data:/app/data

@@ -28,7 +28,12 @@ class PalApiClient:
     def _get_base_url(self) -> str:
         from app.core.pal_settings_manager import pal_settings_manager
         ini = pal_settings_manager.read_settings()
-        port = ini.get("RESTAPIPort") or settings.rest_api_port
+        try:
+            port = int(ini.get("RESTAPIPort") or settings.rest_api_port)
+        except (TypeError, ValueError):
+            port = int(settings.rest_api_port)
+        if not (1 <= port <= 65535):
+            port = int(settings.rest_api_port)
         return f"http://{settings.rest_api_host}:{port}/v1/api"
 
     def _get_auth(self) -> tuple[str, str]:

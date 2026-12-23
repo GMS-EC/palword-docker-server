@@ -10,6 +10,15 @@
       } else {
         window.location.href = '/login?expired=1';
       }
+    } else if (res && res.status === 403 && typeof App !== 'undefined' && App.showToast) {
+      const now = Date.now();
+      if (!App._last403Toast || now - App._last403Toast > 4000) {
+        App._last403Toast = now;
+        const msg = (typeof I18n !== 'undefined' && I18n.t)
+          ? I18n.t('t_app_forbidden', 'Permiso insuficiente para esta acción.')
+          : 'Permiso insuficiente para esta acción.';
+        App.showToast(msg, 'warning');
+      }
     }
     return res;
   };
@@ -49,17 +58,6 @@ const App = {
     }
 
     this.initBannerToggle();
-
-    // Register Service Worker for PWA if supported
-    if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
-      const swVer = (window.__PW_CTX__ && window.__PW_CTX__.app_version) ? window.__PW_CTX__.app_version : '2.0.0';
-      navigator.serviceWorker.register(`/static/sw.js?v=${encodeURIComponent(swVer)}`).then((reg) => {
-        reg.update().catch(() => {});
-        console.log('[Palworld PWA] Service Worker registrado con éxito:', reg.scope);
-      }).catch((err) => {
-        console.debug('[Palworld PWA] Service Worker registration skipped:', err);
-      });
-    }
   },
 
   initBannerToggle() {

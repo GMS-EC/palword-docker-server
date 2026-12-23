@@ -49,10 +49,12 @@ const Files = {
       this.hideContextMenu();
     }, true);
 
-    // Re-render the current listing (translated) when the UI language changes
+    // Re-render the current listing (translated) from memory when the UI language changes
     window.addEventListener('pw:language_changed', () => {
       if ((typeof App === 'undefined' || App.activeTab === 'files') && document.getElementById('files-table-body')) {
-        this.loadDirectory(this.currentPath, { silent: true });
+        if (typeof this.renderFileList === 'function' && Array.isArray(this.rawItems)) {
+          this.renderFileList(this.rawItems);
+        }
       }
     });
 
@@ -1419,7 +1421,7 @@ const Files = {
           <span class="upload-item-icon">${iconSvg}</span>
           <div class="upload-item-names">
             <span class="upload-item-filename" title="${this.escapeHtml(item.name)}">${this.escapeHtml(item.name)}</span>
-            <span class="upload-item-dest">${this.trf('t_file_upload_to_folder', [destName], `en ${destName}`)}</span>
+            <span class="upload-item-dest">${this.escapeHtml(this.trf('t_file_upload_to_folder', [destName], `en ${destName}`))}</span>
           </div>
         </div>
         <div class="upload-item-status-ctrl">

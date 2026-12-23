@@ -4,6 +4,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import threading
 import time
 import zipfile
@@ -84,15 +85,16 @@ class FileManager:
     def _resolve_root(self) -> Path:
         if self._custom_base_dir is not None:
             return self._custom_base_dir
-        try:
-            from app.core.instance_registry import instance_registry
-            iid = get_current_instance_id()
-            if iid and iid != "main":
-                rt = instance_registry.resolve_runtime(iid)
-                if rt is not None:
-                    return rt.get_paths()["save_dir"]
-        except Exception:
-            pass
+        from app.core.instance_registry import instance_registry
+        iid = get_current_instance_id()
+        registered = instance_registry.list_ids()
+        if iid and iid != "main":
+            rt = instance_registry.resolve_runtime(iid)
+            if rt is None:
+                raise HTTPException(status_code=404, detail=f"Instancia no encontrada: {iid}")
+            return rt.get_paths()["save_dir"]
+        if registered and "main" not in registered:
+            raise HTTPException(status_code=404, detail="Instancia 'main' no encontrada.")
         return settings.palworld_data_dir
 
     def _is_subpath(self, path: Path, parent: Path) -> bool:
@@ -150,9 +152,17 @@ class FileManager:
 
         if clean_rel == "backups" or clean_rel.startswith("backups/"):
             sub_rel = clean_rel[len("backups"):].lstrip("/")
-            candidate = settings.backups_dir / sub_rel
+            from app.core.backup_manager import backup_manager
+            from app.core.instance_registry import instance_registry
+            iid = get_current_instance_id()
+            inst_bdir = backup_manager._resolve_backup_dir(iid)
+            if iid == "main" and sub_rel:
+                first_seg = sub_rel.split("/", 1)[0]
+                if first_seg != "main" and first_seg in set(instance_registry.list_ids()):
+                    raise HTTPException(status_code=403, detail="Acceso denegado a respaldos de otra instancia.")
+            candidate = inst_bdir / sub_rel
             target = candidate.resolve()
-            if not self._is_subpath(target, settings.backups_dir):
+            if not self._is_subpath(target, inst_bdir):
                 raise HTTPException(status_code=403, detail="Acceso denegado fuera de la carpeta de respaldos.")
             return target
 
@@ -299,6 +309,7 @@ class FileManager:
         if self._is_special_root(safe_path):
             raise HTTPException(status_code=400, detail="No se permite renombrar directorios raíz.")
         dest = safe_path.parent / clean_new
+        self._assert_not_protected(dest)
         if dest.exists():
             raise HTTPException(status_code=400, detail="Ya existe un elemento con ese nombre.")
         safe_path.rename(dest)
@@ -311,15 +322,21 @@ class FileManager:
             raise HTTPException(status_code=400, detail="No se permite duplicar directorios raíz.")
         if not safe_path.exists():
             raise HTTPException(status_code=404, detail="Elemento no encontrado.")
+        if safe_path.is_symlink():
+            raise HTTPException(status_code=403, detail="No se permite duplicar enlaces simbólicos.")
+        allowed, used, quota = settings.check_disk_quota(0)
+        if not allowed:
+            raise HTTPException(status_code=507, detail=f"Cuota de disco excedida ({used}/{quota} bytes).")
         dest = safe_path.parent / f"{safe_path.stem}_copia{safe_path.suffix}"
         count = 1
         while dest.exists():
             count += 1
             dest = safe_path.parent / f"{safe_path.stem}_copia_{count}{safe_path.suffix}"
         if safe_path.is_dir():
-            shutil.copytree(safe_path, dest)
+            shutil.copytree(safe_path, dest, symlinks=True, ignore=lambda d, names: [n for n in names if (Path(d) / n).is_symlink()])
         else:
-            shutil.copy2(safe_path, dest)
+            shutil.copy2(safe_path, dest, follow_symlinks=False)
+        settings.invalidate_disk_usage_cache()
         return {"success": True, "message": f"Duplicado creado: {dest.name}"}
 
     def resolve_download(self, relative_path: str) -> Path:
@@ -339,13 +356,42 @@ class FileManager:
         allowed, used, quota = settings.check_disk_quota(0)
         if not allowed:
             raise HTTPException(status_code=507, detail=f"Cuota de disco excedida ({used}/{quota} bytes).")
-        with open(dest, "wb") as buf:
-            while chunk := await file.read(1024 * 1024):
-                buf.write(chunk)
+        written = 0
+        try:
+            with open(dest, "wb") as buf:
+                while chunk := await file.read(1024 * 1024):
+                    written += len(chunk)
+                    allowed, used, quota = settings.check_disk_quota(written)
+                    if not allowed:
+                        raise HTTPException(status_code=507, detail=f"Cuota de disco excedida ({used}/{quota} bytes).")
+                    buf.write(chunk)
+        except HTTPException:
+            try:
+                dest.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+        settings.invalidate_disk_usage_cache()
         return {"success": True, "message": f"Archivo '{filename}' subido exitosamente."}
+
+    def _cleanup_stale_uploads(self, max_age_seconds: int = 7200) -> None:
+        now = time.time()
+        stale_keys = []
+        with self._uploads_lock:
+            for key, sess in self._upload_sessions.items():
+                if (now - float(sess.get("created_at") or 0)) > max_age_seconds:
+                    stale_keys.append(key)
+            for key in stale_keys:
+                sess = self._upload_sessions.pop(key, None)
+                if sess and sess.get("part_path"):
+                    try:
+                        Path(sess["part_path"]).unlink(missing_ok=True)
+                    except OSError:
+                        pass
 
     # Subida fragmentada idempotente (4 MB nominal, máx. 8 MB por chunk)
     def init_chunked_upload(self, relative_dir: str, filename: str, total_size: int) -> Dict[str, Any]:
+        self._cleanup_stale_uploads()
         dest_dir = self._resolve_safe_path(relative_dir)
         if not dest_dir.is_dir():
             raise HTTPException(status_code=400, detail="La ruta de destino no es un directorio.")
@@ -357,7 +403,9 @@ class FileManager:
         size = int(total_size)
         if size < 0:
             raise HTTPException(status_code=400, detail="total_size inválido.")
-        allowed, used, quota = settings.check_disk_quota(size)
+        with self._uploads_lock:
+            reserved = sum(int(s.get("total_size") or 0) for s in self._upload_sessions.values())
+        allowed, used, quota = settings.check_disk_quota(reserved + size)
         if not allowed:
             raise HTTPException(status_code=507, detail=f"Cuota de disco excedida ({used}/{quota} bytes).")
 
@@ -401,9 +449,13 @@ class FileManager:
             if end_pos > session["total_size"]:
                 raise HTTPException(status_code=400, detail="El fragmento excede total_size.")
 
+            allowed, used, quota = settings.check_disk_quota(len(data))
+            if not allowed:
+                raise HTTPException(status_code=507, detail=f"Cuota de disco excedida ({used}/{quota} bytes).")
             with open(session["part_path"], "r+b") as fh:
                 fh.seek(offset)
                 fh.write(data)
+            settings.invalidate_disk_usage_cache()
             session["ranges"] = _merge_ranges(session["ranges"] + [(offset, end_pos)])
             received = sum(e - s for s, e in session["ranges"])
             complete = (received == session["total_size"])
@@ -452,17 +504,23 @@ class FileManager:
         self._assert_not_protected(safe_path)
         if not safe_path.exists():
             raise HTTPException(status_code=404, detail="Elemento no encontrado.")
+        active_root = self._resolve_root()
+        allowed, used, quota = settings.check_disk_quota(0)
+        if not allowed:
+            raise HTTPException(status_code=507, detail=f"Cuota de disco excedida ({used}/{quota} bytes).")
         zip_name = f"{safe_path.name}.zip"
         dest_zip = safe_path.parent / zip_name
         with zipfile.ZipFile(dest_zip, "w", zipfile.ZIP_DEFLATED) as zf:
             if safe_path.is_file():
-                zf.write(safe_path, arcname=safe_path.name)
+                if not safe_path.is_symlink() and self._is_subpath(safe_path.resolve(), active_root):
+                    zf.write(safe_path, arcname=safe_path.name)
             else:
-                for root, _, files in os.walk(safe_path):
+                for root, _, files in os.walk(safe_path, followlinks=False):
                     for fn in files:
                         full = Path(root) / fn
-                        if not self._is_protected_path(full):
+                        if not full.is_symlink() and self._is_subpath(full.resolve(), active_root) and not self._is_protected_path(full):
                             zf.write(full, arcname=str(full.relative_to(safe_path.parent)).replace("\\", "/"))
+        settings.invalidate_disk_usage_cache()
         return {"success": True, "message": f"Comprimido creado: {zip_name}", "path": self._rel_to_root(dest_zip)}
 
     def extract_zip(self, relative_path: str, target_relative: str = "") -> Dict[str, Any]:
@@ -472,23 +530,57 @@ class FileManager:
             raise HTTPException(status_code=400, detail="El archivo no es un ZIP válido.")
         target_dir = self._resolve_safe_path(target_relative or str(Path(relative_path).parent))
         target_dir.mkdir(parents=True, exist_ok=True)
+        allowed, used, quota = settings.check_disk_quota(0)
+        if not allowed:
+            raise HTTPException(status_code=507, detail=f"Cuota de disco excedida ({used}/{quota} bytes).")
 
-        total_uncompressed = 0
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            infos = zf.infolist()
-            if len(infos) > self._max_extract_files:
-                raise HTTPException(status_code=400, detail="El archivo ZIP contiene demasiados archivos.")
-            for info in infos:
-                extracted = (target_dir / info.filename).resolve()
-                if not self._is_subpath(extracted, target_dir):
-                    raise HTTPException(status_code=400, detail="Zip Slip detectado en el archivo ZIP.")
-                total_uncompressed += info.file_size
-                if total_uncompressed > self._max_extract_bytes:
-                    raise HTTPException(status_code=400, detail="El archivo ZIP excede el tamaño máximo permitido.")
-                if info.file_size >= ZIP_RATIO_MIN_UNCOMPRESSED_BYTES and info.compress_size > 0:
-                    if (info.file_size / info.compress_size) > self._max_extract_ratio:
+        total_extracted = 0
+        created_files: List[Path] = []
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                infos = zf.infolist()
+                if len(infos) > self._max_extract_files:
+                    raise HTTPException(status_code=400, detail="El archivo ZIP contiene demasiados archivos.")
+                for info in infos:
+                    mode = (info.external_attr >> 16) & 0o170000
+                    if mode == stat.S_IFLNK:
+                        raise HTTPException(status_code=400, detail="Enlaces simbólicos no permitidos en el archivo ZIP.")
+                    extracted = (target_dir / info.filename).resolve()
+                    if not self._is_subpath(extracted, target_dir):
+                        raise HTTPException(status_code=400, detail="Zip Slip detectado en el archivo ZIP.")
+                    self._assert_not_protected(extracted)
+                    if info.is_dir():
+                        extracted.mkdir(parents=True, exist_ok=True)
+                        continue
+                    extracted.parent.mkdir(parents=True, exist_ok=True)
+                    entry_written = 0
+                    with zf.open(info, "r") as src, open(extracted, "wb") as dst:
+                        created_files.append(extracted)
+                        while True:
+                            chunk = src.read(65536)
+                            if not chunk:
+                                break
+                            entry_written += len(chunk)
+                            total_extracted += len(chunk)
+                            if total_extracted > self._max_extract_bytes:
+                                raise HTTPException(status_code=400, detail="El archivo ZIP excede el tamaño máximo permitido.")
+                            if entry_written >= ZIP_RATIO_MIN_UNCOMPRESSED_BYTES and info.compress_size > 0:
+                                if (entry_written / info.compress_size) > self._max_extract_ratio:
+                                    raise HTTPException(status_code=400, detail="Posible Zip Bomb detectada.")
+                            allowed, used, quota = settings.check_disk_quota(total_extracted)
+                            if not allowed:
+                                raise HTTPException(status_code=507, detail=f"Cuota de disco excedida ({used}/{quota} bytes).")
+                            dst.write(chunk)
+                    if entry_written >= ZIP_RATIO_MIN_UNCOMPRESSED_BYTES and info.compress_size == 0:
                         raise HTTPException(status_code=400, detail="Posible Zip Bomb detectada.")
-            zf.extractall(target_dir)
+        except HTTPException:
+            for fp in created_files:
+                try:
+                    fp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
+        settings.invalidate_disk_usage_cache()
         return {"success": True, "message": f"Archivo '{zip_path.name}' descomprimido exitosamente."}
 
     def bulk_delete(self, paths: List[str]) -> Dict[str, Any]:
@@ -509,9 +601,13 @@ class FileManager:
         return {"status": "ok", "deleted": deleted, "errors": errors, "count": len(deleted), "deleted_count": len(deleted)}
 
     def bulk_compress(self, paths: List[str], target_dir: str = "", archive_name: str = "") -> Dict[str, Any]:
+        active_root = self._resolve_root()
         dest_dir = self._resolve_safe_path(target_dir)
         if not dest_dir.exists() or not dest_dir.is_dir():
-            dest_dir = self.base_dir
+            dest_dir = active_root
+        allowed, used, quota = settings.check_disk_quota(0)
+        if not allowed:
+            raise HTTPException(status_code=507, detail=f"Cuota de disco excedida ({used}/{quota} bytes).")
         raw_name = (archive_name or "").strip()
         if not raw_name or "/" in raw_name or "\\" in raw_name:
             raw_name = f"archive_{int(time.time())}.zip"
@@ -524,15 +620,16 @@ class FileManager:
         with zipfile.ZipFile(dest_zip, "w", zipfile.ZIP_DEFLATED) as zf:
             for p in paths:
                 target = self._resolve_safe_path(p)
-                if not target.exists() or self._is_special_root(target) or self._is_protected_path(target):
+                if not target.exists() or target.is_symlink() or self._is_special_root(target) or self._is_protected_path(target):
                     continue
                 if target.is_file():
-                    zf.write(target, arcname=target.name)
+                    if self._is_subpath(target.resolve(), active_root):
+                        zf.write(target, arcname=target.name)
                 else:
-                    for root, _, files in os.walk(target):
+                    for root, _, files in os.walk(target, followlinks=False):
                         for fn in files:
                             fp = Path(root) / fn
-                            if not self._is_protected_path(fp):
+                            if not fp.is_symlink() and self._is_subpath(fp.resolve(), active_root) and not self._is_protected_path(fp):
                                 zf.write(fp, arcname=str(Path(target.name) / fp.relative_to(target)).replace("\\", "/"))
         return {"status": "compressed", "archive_name": dest_zip.name, "path": self._rel_to_root(dest_zip)}
 

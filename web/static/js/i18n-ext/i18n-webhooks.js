@@ -4,7 +4,6 @@
   I18n.registerModule({
     'webhooks.title': 'Integración con Discord Webhooks',
     'webhooks.subtitle': 'Notificaciones automáticas en tiempo real con embeds enriquecidos hacia tu canal de Discord.',
-    'webhooks.btn_save': 'Guardar Webhook',
     'webhooks.btn_test': 'Probar Notificación',
     'webhooks.url_label': 'Discord Webhook URL',
     'webhooks.url_placeholder': 'https://discord.com/api/webhooks/...',
@@ -78,7 +77,6 @@
   }, {
     'webhooks.title': 'Discord Webhooks Integration',
     'webhooks.subtitle': 'Real-time automatic notifications with rich embeds to your Discord channel.',
-    'webhooks.btn_save': 'Save Webhook',
     'webhooks.btn_test': 'Test Notification',
     'webhooks.url_label': 'Discord Webhook URL',
     'webhooks.url_placeholder': 'https://discord.com/api/webhooks/...',

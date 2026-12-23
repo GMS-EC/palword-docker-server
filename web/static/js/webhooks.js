@@ -3,6 +3,7 @@ const Webhooks = {
   config: null,
   _bound: false,
   _savedUrl: '',
+  _hasSavedUrl: false,
   _savedLang: 'es',
 
   init() {
@@ -139,7 +140,12 @@ const Webhooks = {
     const urlVal = String(discord.webhook_url || '').trim();
     if (dUrl) dUrl.value = urlVal;
     this._savedUrl = urlVal;
-    this._setUrlStatus('', 'var(--text-dim)');
+    this._hasSavedUrl = Boolean(discord.has_webhook_url || urlVal);
+    if (this._hasSavedUrl && !urlVal) {
+      this._setUrlStatus(this._t('webhooks.url_saved_badge', 'Guardado'), '#3fb950');
+    } else {
+      this._setUrlStatus('', 'var(--text-dim)');
+    }
 
     const langVal = cfg.language ? String(cfg.language) : 'es';
     if (langEl) langEl.value = langVal;
@@ -230,6 +236,7 @@ const Webhooks = {
       }
       this.config = data.config || this.config;
       this._savedUrl = url;
+      this._hasSavedUrl = Boolean((data.config && data.config.discord && data.config.discord.has_webhook_url) || url || this._hasSavedUrl);
       this._setUrlStatus(this._t('webhooks.url_saved_badge', 'Guardado'), '#3fb950');
       this._notify(this._t('t_webhook_saved_success', 'URL de Discord Webhook guardada.'), 'success');
       return true;
@@ -255,6 +262,7 @@ const Webhooks = {
       if (!res.ok) throw new Error(data.detail || this._t('t_webhook_err_save', 'Error al guardar configuración de webhooks'));
       this.config = data.config || payload;
       this._savedUrl = payload.discord.webhook_url;
+      this._hasSavedUrl = Boolean((data.config && data.config.discord && data.config.discord.has_webhook_url) || payload.discord.webhook_url || this._hasSavedUrl);
       this._savedLang = payload.language;
       this._setUrlStatus(this._t('webhooks.url_saved_badge', 'Guardado'), '#3fb950');
       this.syncInstanceConnectionPreview();
@@ -267,7 +275,7 @@ const Webhooks = {
 
   async testDiscord() {
     const url = (document.getElementById('webhook-discord-url')?.value || '').trim();
-    if (!url) {
+    if (!url && !this._hasSavedUrl) {
       this._notify(this._t('webhooks.url_required', 'Por favor ingresa primero la URL del Webhook de Discord.'), 'warning');
       return;
     }
@@ -277,7 +285,7 @@ const Webhooks = {
     if (btn) btn.disabled = true;
 
     try {
-      if (url !== this._savedUrl) {
+      if (url && url !== this._savedUrl) {
         const ok = await this.saveUrlOnly();
         if (!ok) return;
       }

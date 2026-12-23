@@ -1,9 +1,9 @@
 // Service Worker para Palworld Server Manager (PWA) — versión automática desde ?v=<CHANGELOG.md>
 const SW_VERSION = (() => {
   try {
-    return new URL(self.location.href).searchParams.get('v') || '2.0.0';
+    return new URL(self.location.href).searchParams.get('v') || '2.0.1';
   } catch (_) {
-    return '2.0.0';
+    return '2.0.1';
   }
 })();
 const CACHE_NAME = `pw-manager-cache-v${SW_VERSION}`;
@@ -11,6 +11,9 @@ const CACHE_NAME = `pw-manager-cache-v${SW_VERSION}`;
 const STATIC_ASSETS = [
   '/static/css/style.css',
   '/static/img/logo.svg',
+  '/static/img/apple-touch-icon.png',
+  '/static/img/icon-192.png',
+  '/static/img/icon-512.png',
   '/static/manifest.json',
   '/static/js/i18n.js',
   '/static/js/i18n-ext/i18n-console.js',

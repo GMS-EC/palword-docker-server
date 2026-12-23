@@ -35,11 +35,25 @@ _ADMIN_ONLY_RUNTIME_KEYS = frozenset({
     "data_dir",
     "backups_dir",
     "memory_limit",
+    "mem_limit_gb",
     "cpu_limit",
     "disk_limit",
+    "disk_quota_gb",
     "assigned_memory_mb",
     "disk_limit_mb",
+    "secret_key",
+    "admin_server_password",
+    "server_password",
+    "rcon_password",
+    "discord_webhook_url",
 })
+
+_ALWAYS_BLOCKED_RUNTIME_KEYS = frozenset({"secret_key"})
+_MAX_RAW_INI_BYTES = 256 * 1024
+
+
+def _sanitize_runtime_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in (cfg or {}).items() if k not in _ALWAYS_BLOCKED_RUNTIME_KEYS}
 
 
 def _is_admin_actor(request: Request) -> bool:
@@ -71,7 +85,7 @@ async def api_get_settings():
     rt = instance_registry.resolve_runtime()
     return {
         "ini_settings": ini_settings,
-        "runtime_config": settings.runtime_config,
+        "runtime_config": _sanitize_runtime_config(settings.runtime_config),
         "server_name": (rt.name if rt is not None else None) or ini_settings.get("ServerName") or settings.server_name,
         "server_description": ini_settings.get("ServerDescription") or settings.server_description,
         "server_password": ini_settings.get("ServerPassword", ""),
@@ -91,6 +105,8 @@ async def api_get_settings():
 async def api_save_settings(payload: Dict[str, Any], request: Request):
     ini_updates = dict(payload.get("ini_settings") or {})
     runtime_updates = dict(payload.get("runtime_config") or {})
+    for blocked_key in _ALWAYS_BLOCKED_RUNTIME_KEYS:
+        runtime_updates.pop(blocked_key, None)
 
     is_admin = _is_admin_actor(request)
     if not is_admin:
@@ -142,7 +158,10 @@ async def api_save_settings(payload: Dict[str, Any], request: Request):
     if runtime_updates:
         settings.save_runtime_config(runtime_updates)
     if ini_updates:
-        pal_settings_manager.update_settings(ini_updates)
+        try:
+            pal_settings_manager.update_settings(ini_updates)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
     activity_manager.log("Ajustes", "Configuraciones de Palworld actualizadas")
     return {"success": True, "message": "Configuración guardada exitosamente."}
 
@@ -163,14 +182,20 @@ async def api_settings_raw_get():
 @router.post("/api/settings/raw")
 @router.post("/api/server/properties/raw")
 async def api_settings_raw_post(request: Request):
-    text = (await request.body()).decode("utf-8", errors="replace")
+    raw_bytes = await request.body()
+    if len(raw_bytes) > _MAX_RAW_INI_BYTES:
+        raise HTTPException(status_code=413, detail="Archivo PalWorldSettings.ini demasiado grande (máx. 256 KB).")
+    text = raw_bytes.decode("utf-8", errors="replace")
     if not text.strip():
         return {"success": False, "message": "Contenido del archivo INI vacío."}
     if not _is_admin_actor(request):
         current_ini = pal_settings_manager.read_settings()
+        current_low = {k.lower(): v for k, v in current_ini.items()}
         submitted_ini = pal_settings_manager.parse_option_settings(text)
+        submitted_low = {k.lower(): v for k, v in submitted_ini.items()}
         for restricted_key in _ADMIN_ONLY_INI_KEYS:
-            if restricted_key in submitted_ini and _values_differ(current_ini.get(restricted_key), submitted_ini[restricted_key]):
+            rk_low = restricted_key.lower()
+            if rk_low in submitted_low and _values_differ(current_low.get(rk_low), submitted_low[rk_low]):
                 raise HTTPException(
                     status_code=403,
                     detail=f"Permiso denegado: solo un administrador puede modificar '{restricted_key}' en PalWorldSettings.ini.",
@@ -200,21 +225,28 @@ async def api_server_properties_get():
 
 @router.get("/api/config")
 async def api_config_get():
-    return settings.runtime_config
+    return _sanitize_runtime_config(settings.runtime_config)
 
 
 @router.post("/api/config")
 async def api_config_post(payload: Dict[str, Any], request: Request):
+    clean_payload = dict(payload or {})
+    for blocked_key in _ALWAYS_BLOCKED_RUNTIME_KEYS:
+        if blocked_key in clean_payload:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Permiso denegado: '{blocked_key}' no puede modificarse vía API.",
+            )
     if not _is_admin_actor(request):
         for restricted_rt in _ADMIN_ONLY_RUNTIME_KEYS:
-            if restricted_rt in payload:
+            if restricted_rt in clean_payload:
                 raise HTTPException(
                     status_code=403,
                     detail=f"Permiso denegado: solo un administrador puede modificar '{restricted_rt}'.",
                 )
-    settings.save_runtime_config(payload)
+    settings.save_runtime_config(clean_payload)
     activity_manager.log("Ajustes", "Configuración de runtime actualizada")
-    return {"success": True, "config": settings.runtime_config}
+    return {"success": True, "config": _sanitize_runtime_config(settings.runtime_config)}
 
 
 @router.get("/api/mods/list")

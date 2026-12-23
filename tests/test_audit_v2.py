@@ -87,7 +87,7 @@ class TestAuditV2Endpoints(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_version_login_and_index_rendering(self) -> None:
-        self.assertEqual(get_app_version(), "2.0.0")
+        self.assertEqual(get_app_version(), "2.0.1")
         res_login = self.client.get("/login")
         self.assertEqual(res_login.status_code, 200)
         self.assertIn("logo.svg", res_login.text)
@@ -176,20 +176,20 @@ class TestAuditV2Endpoints(unittest.TestCase):
         r_trav = c.get("/api/files/content", params={"path": "../../etc/passwd"}, cookies=ck)
         self.assertEqual(r_trav.status_code, 403)
 
+        # Async jobs status endpoint
+        r_job = c.get("/api/files/jobs/status", cookies=ck)
+        self.assertEqual(r_job.status_code, 200)
+
+        # Delete file & folder (in global root before registering secondary instances)
+        self.assertEqual(c.delete("/api/files/delete", params={"path": "renamed.txt"}, cookies=ck).status_code, 200)
+        self.assertEqual(c.delete("/api/files/delete", params={"path": "my folder"}, cookies=ck).status_code, 200)
+
         # Multi-instance isolation
         instance_registry.register("srv_a", {"name": "Server A", "alt_save_dir": "SaveA"})
         instance_registry.register("srv_b", {"name": "Server B", "alt_save_dir": "SaveB"})
         c.post("/api/files/create", json={"path": "only_a.txt"}, cookies=ck, headers={"X-Pw-Instance": "srv_a"})
         list_b = c.get("/api/files/list", cookies=ck, headers={"X-Pw-Instance": "srv_b"}).json()["items"]
         self.assertNotIn("only_a.txt", [it["name"] for it in list_b])
-
-        # Async jobs status endpoint
-        r_job = c.get("/api/files/jobs/status", cookies=ck)
-        self.assertEqual(r_job.status_code, 200)
-
-        # Delete file & folder
-        self.assertEqual(c.delete("/api/files/delete", params={"path": "renamed.txt"}, cookies=ck).status_code, 200)
-        self.assertEqual(c.delete("/api/files/delete", params={"path": "my folder"}, cookies=ck).status_code, 200)
 
     def test_backups_policy_create_download_delete(self) -> None:
         c = self.client

@@ -112,8 +112,23 @@ class PalRconClient:
 
         return False
 
+    @staticmethod
+    def _validate_rcon_command(command: str) -> str:
+        cmd = str(command or "")
+        if not cmd.strip():
+            raise ValueError("Comando RCON vacío.")
+        if "\x00" in cmd or "\r" in cmd or "\n" in cmd:
+            raise ValueError("Caracteres de control no permitidos en comando RCON.")
+        if len(cmd) > 1024:
+            raise ValueError("Comando RCON excede la longitud máxima (1024).")
+        return cmd
+
     async def execute(self, command: str, timeout: float = 6.0) -> str:
         """Ejecuta un comando RCON de Palworld con auto-reconexión."""
+        try:
+            command = self._validate_rcon_command(command)
+        except ValueError as exc:
+            return f"Error: {exc}"
         async with self._lock:
             if not self.is_connected():
                 ok = await self._connect_unlocked(timeout=3.0)
@@ -193,19 +208,39 @@ class PalRconClient:
         return players
 
     async def broadcast(self, message: str) -> str:
+        clean_msg = str(message or "").replace("\r", " ").replace("\n", " ").replace("\x00", "").strip()
+        if not clean_msg:
+            return "Error: Mensaje vacío."
         # Palworld RCON broadcast reemplaza espacios con guiones bajos si es necesario
-        clean_msg = message.replace(" ", "_")
+        clean_msg = clean_msg.replace(" ", "_")
         return await self.execute(f"Broadcast {clean_msg}")
 
     async def save_world(self) -> str:
         return await self.execute("Save")
 
     async def shutdown(self, seconds: int = 10, message: str = "Server shutting down") -> str:
-        clean_msg = message.replace(" ", "_")
-        return await self.execute(f"Shutdown {seconds} {clean_msg}")
+        sec = max(0, min(int(seconds), 3600))
+        clean_msg = str(message or "Server shutting down").replace("\r", " ").replace("\n", " ").replace("\x00", "").strip().replace(" ", "_")
+        return await self.execute(f"Shutdown {sec} {clean_msg}")
+
+    @staticmethod
+    def _validate_player_identifier(steam_id: str) -> str:
+        import re
+        sid = str(steam_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", sid):
+            raise ValueError("Identificador de jugador inválido.")
+        return sid
 
     async def kick_player(self, steam_id: str) -> str:
-        return await self.execute(f"KickPlayer {steam_id}")
+        try:
+            sid = self._validate_player_identifier(steam_id)
+        except ValueError as exc:
+            return f"Error: {exc}"
+        return await self.execute(f"KickPlayer {sid}")
 
     async def ban_player(self, steam_id: str) -> str:
-        return await self.execute(f"BanPlayer {steam_id}")
+        try:
+            sid = self._validate_player_identifier(steam_id)
+        except ValueError as exc:
+            return f"Error: {exc}"
+        return await self.execute(f"BanPlayer {sid}")

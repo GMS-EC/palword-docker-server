@@ -45,7 +45,9 @@ jobs:
           
           # Match ## [1.0.0] or ## [v1.0.0]
           m = re.search(r'^##\s*\[v?([0-9]+\.[0-9]+\.[0-9]+[^\]]*)\]', content, re.MULTILINE)
-          ver = m.group(1).strip() if m else '2.0.0'
+          if not m:
+              raise SystemExit('ERROR: No valid semantic version header found in CHANGELOG.md')
+          ver = m.group(1).strip()
           tag = f'v{ver}'
           
           # Extract body of the top-most release
@@ -63,33 +65,36 @@ jobs:
 
       - name: Check if release should be created
         id: check_release
+        env:
+          TAG: ${{ steps.get_version.outputs.tag_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
-          TAG="${{ steps.get_version.outputs.tag_name }}"
-          if git ls-remote --tags origin "refs/tags/$TAG" | grep -q "refs/tags/${TAG}$"; then
-            echo "Tag $TAG already exists on remote."
-            echo "tag_created=false" >> $GITHUB_OUTPUT
-            if [ "${{ github.event_name }}" = "workflow_dispatch" ] || echo "${{ github.event.head_commit.message }}" | grep -qi "\[release\]"; then
+          if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q "refs/tags/${TAG}$"; then
+            echo "Tag ${TAG} already exists on remote."
+            echo "tag_created=false" >> "$GITHUB_OUTPUT"
+            if [ "$EVENT_NAME" = "workflow_dispatch" ] || printf '%s' "$COMMIT_MSG" | grep -qi '\[release\]'; then
               echo "Release update requested."
-              echo "should_release=true" >> $GITHUB_OUTPUT
+              echo "should_release=true" >> "$GITHUB_OUTPUT"
             else
-              echo "Tag $TAG already published. Skipping duplicate release."
-              echo "should_release=false" >> $GITHUB_OUTPUT
+              echo "Tag ${TAG} already published. Skipping duplicate release."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
             fi
           else
-            echo "Tag $TAG is new. Automatically creating tag and GitHub Release."
-            echo "should_release=true" >> $GITHUB_OUTPUT
-            echo "tag_created=true" >> $GITHUB_OUTPUT
+            echo "Tag ${TAG} is new. Automatically creating tag and GitHub Release."
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "tag_created=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Create or Update Git tag and GitHub Release
         if: steps.check_release.outputs.should_release == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.get_version.outputs.tag_name }}
+          VER: ${{ steps.get_version.outputs.version }}
+          TAG_CREATED: ${{ steps.check_release.outputs.tag_created }}
         run: |
-          TAG="${{ steps.get_version.outputs.tag_name }}"
-          VER="${{ steps.get_version.outputs.version }}"
-          
-          if [ "${{ steps.check_release.outputs.tag_created }}" = "true" ]; then
+          if [ "$TAG_CREATED" = "true" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "github-actions[bot]@users.noreply.github.com"
             git tag -a "$TAG" -m "$TAG"
@@ -110,6 +115,7 @@ jobs:
   docker:
     name: Build & Push Docker Image
     needs: release
+    if: needs.release.outputs.tag_created == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -134,8 +140,8 @@ jobs:
           images: ${{ secrets.DOCKERHUB_USERNAME }}/palword-docker-server
           tags: |
             type=raw,value=latest
-            type=raw,value=${{ needs.release.outputs.version }},enable=${{ needs.release.outputs.tag_created == 'true' || needs.release.outputs.should_release == 'true' }}
-            type=raw,value=${{ needs.release.outputs.tag_name }},enable=${{ needs.release.outputs.tag_created == 'true' || needs.release.outputs.should_release == 'true' }}
+            type=raw,value=${{ needs.release.outputs.version }},enable=${{ needs.release.outputs.tag_created == 'true' }}
+            type=raw,value=${{ needs.release.outputs.tag_name }},enable=${{ needs.release.outputs.tag_created == 'true' }}
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v6

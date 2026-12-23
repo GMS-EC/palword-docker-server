@@ -509,6 +509,7 @@ class PalDatabase:
                         user_agent TEXT NOT NULL DEFAULT '',
                         created_at TEXT NOT NULL,
                         last_seen_at TEXT NOT NULL,
+                        expires_at REAL NOT NULL DEFAULT 0,
                         revoked INTEGER NOT NULL DEFAULT 0,
                         revoked_at TEXT NOT NULL DEFAULT ''
                     );
@@ -548,6 +549,12 @@ class PalDatabase:
                 for col_name, col_def in user_extra_cols:
                     if col_name not in existing_user_cols:
                         conn.execute(f"ALTER TABLE users ADD COLUMN {col_name} {col_def}")
+                existing_sess_cols = {
+                    str(r["name"])
+                    for r in conn.execute("PRAGMA table_info(user_sessions)").fetchall()
+                }
+                if "expires_at" not in existing_sess_cols:
+                    conn.execute("ALTER TABLE user_sessions ADD COLUMN expires_at REAL NOT NULL DEFAULT 0")
                 conn.commit()
                 self._initialized_val = True
             except Exception:
@@ -2328,16 +2335,23 @@ class PalDatabase:
         uid = int(user_id)
         tok_hash = self.hash_session_token(token)
         now = _now_iso()
+        now_ts = time.time()
+        exp_ts = now_ts + (7 * 24 * 60 * 60)
         with self._connection(write=True) as conn:
+            conn.execute(
+                "DELETE FROM user_sessions WHERE expires_at > 0 AND expires_at <= ?",
+                (now_ts,),
+            )
             conn.execute(
                 """
                 INSERT INTO user_sessions (
                     user_id, token_hash, method, ip_address, user_agent,
-                    created_at, last_seen_at, revoked, revoked_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, '')
+                    created_at, last_seen_at, expires_at, revoked, revoked_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, '')
                 ON CONFLICT(token_hash) DO UPDATE SET
                     last_seen_at = excluded.last_seen_at,
-                    ip_address = excluded.ip_address
+                    ip_address = excluded.ip_address,
+                    expires_at = excluded.expires_at
                 """,
                 (
                     uid,
@@ -2347,6 +2361,7 @@ class PalDatabase:
                     str(user_agent or "")[:300],
                     now,
                     now,
+                    exp_ts,
                 ),
             )
             row = conn.execute("SELECT id FROM user_sessions WHERE token_hash = ?", (tok_hash,)).fetchone()
@@ -2366,10 +2381,11 @@ class PalDatabase:
 
     def list_user_sessions(self, user_id: int, limit: int = 20) -> List[Dict[str, Any]]:
         lim = max(1, min(int(limit or 20), 100))
+        now_ts = time.time()
         with self._connection(write=False) as conn:
             rows = conn.execute(
-                "SELECT * FROM user_sessions WHERE user_id = ? ORDER BY id DESC LIMIT ?",
-                (int(user_id), lim),
+                "SELECT * FROM user_sessions WHERE user_id = ? AND (expires_at = 0 OR expires_at > ?) ORDER BY id DESC LIMIT ?",
+                (int(user_id), now_ts, lim),
             ).fetchall()
             return [self._row_to_user_session(r) for r in rows]
 
@@ -2382,17 +2398,29 @@ class PalDatabase:
                 "SELECT revoked FROM user_sessions WHERE token_hash = ?",
                 (tok_hash,),
             ).fetchone()
-            return bool(row and int(row["revoked"]) == 1)
+            if row and int(row["revoked"]) == 1:
+                return True
+            rev = conn.execute(
+                "SELECT 1 FROM revoked_tokens WHERE token_hash = ?",
+                (tok_hash,),
+            ).fetchone()
+            return bool(rev)
 
     def revoke_session_by_token(self, token: str) -> bool:
         if not token:
             return False
         tok_hash = self.hash_session_token(token)
         now = _now_iso()
+        now_ts = time.time()
+        exp_ts = now_ts + (7 * 24 * 60 * 60)
         with self._connection(write=True) as conn:
             cur = conn.execute(
                 "UPDATE user_sessions SET revoked = 1, revoked_at = ? WHERE token_hash = ? AND revoked = 0",
                 (now, tok_hash),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO revoked_tokens (token_hash, expires_at, created_at) VALUES (?, ?, ?)",
+                (tok_hash, exp_ts, now_ts),
             )
             return int(cur.rowcount or 0) > 0
 
@@ -2400,17 +2428,24 @@ class PalDatabase:
         uid = int(user_id)
         sid = int(session_id)
         now = _now_iso()
+        now_ts = time.time()
+        exp_ts = now_ts + (7 * 24 * 60 * 60)
         with self._connection(write=True) as conn:
             row = conn.execute(
-                "SELECT token_hash FROM user_sessions WHERE id = ? AND user_id = ?",
+                "SELECT token_hash, expires_at FROM user_sessions WHERE id = ? AND user_id = ?",
                 (sid, uid),
             ).fetchone()
             if not row:
                 return None
             tok_hash = str(row["token_hash"])
+            row_exp = float(row["expires_at"] or 0) or exp_ts
             conn.execute(
                 "UPDATE user_sessions SET revoked = 1, revoked_at = ? WHERE id = ? AND user_id = ?",
                 (now, sid, uid),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO revoked_tokens (token_hash, expires_at, created_at) VALUES (?, ?, ?)",
+                (tok_hash, row_exp, now_ts),
             )
             return tok_hash
 
@@ -2418,8 +2453,14 @@ class PalDatabase:
         uid = int(user_id)
         cur_hash = self.hash_session_token(current_token) if current_token else ""
         now = _now_iso()
+        now_ts = time.time()
+        default_exp = now_ts + (7 * 24 * 60 * 60)
         with self._connection(write=True) as conn:
             if cur_hash:
+                rows = conn.execute(
+                    "SELECT token_hash, expires_at FROM user_sessions WHERE user_id = ? AND revoked = 0 AND token_hash != ?",
+                    (uid, cur_hash),
+                ).fetchall()
                 cur = conn.execute(
                     """
                     UPDATE user_sessions
@@ -2429,6 +2470,10 @@ class PalDatabase:
                     (now, uid, cur_hash),
                 )
             else:
+                rows = conn.execute(
+                    "SELECT token_hash, expires_at FROM user_sessions WHERE user_id = ? AND revoked = 0",
+                    (uid,),
+                ).fetchall()
                 cur = conn.execute(
                     """
                     UPDATE user_sessions
@@ -2436,6 +2481,11 @@ class PalDatabase:
                     WHERE user_id = ? AND revoked = 0
                     """,
                     (now, uid),
+                )
+            for r in rows:
+                conn.execute(
+                    "INSERT OR REPLACE INTO revoked_tokens (token_hash, expires_at, created_at) VALUES (?, ?, ?)",
+                    (str(r["token_hash"]), float(r["expires_at"] or 0) or default_exp, now_ts),
                 )
             return int(cur.rowcount or 0)
 
