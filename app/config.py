@@ -444,7 +444,12 @@ class Settings:
                 n = float(val[:-1])
                 return int(n * 1024) if n > 0 else None
             n = float(val)
-            return int(n) if n > 0 else None
+            if n <= 0:
+                return None
+            # Si viene un número pequeño sin sufijo (ej. MEM_LIMIT=8 en CasaOS/Compose), interpretarlo como GB
+            if n < 1024:
+                return int(n * (1024 ** 3))
+            return int(n)
         except Exception:
             return None
 

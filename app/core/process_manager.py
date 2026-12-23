@@ -238,11 +238,13 @@ class ProcessManager:
     @classmethod
     def _is_sentry_curl_noise(cls, line: str) -> bool:
         """Detecta trazas HTTP/cURL ruidosas emitidas por Sentry dentro de PalServer."""
+        stripped = line.strip()
+        if stripped in ("<", ">", "*", "{}"):
+            return True
         if "ingest.us.sentry.io" in line or "sentry.native.unreal" in line:
             return True
         if "Sentry dropped data due to a quota or internal rate limit" in line:
             return True
-        stripped = line.lstrip()
         if stripped.startswith("{}") and "Connection #" in line:
             return True
         if stripped.startswith(("x-sentry-", "X-Sentry-")):

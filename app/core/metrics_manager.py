@@ -90,23 +90,30 @@ def _aggregate_nic_counters(
 
 
 def get_cgroup_memory_limit() -> Optional[int]:
+    cg_limit: Optional[int] = None
     cg2_max = Path("/sys/fs/cgroup/memory.max")
     if cg2_max.exists():
         try:
             val = cg2_max.read_text().strip()
             if val != "max" and val.isdigit():
-                return int(val)
+                cg_limit = int(val)
         except Exception:
             pass
-    cg1_limit = Path("/sys/fs/cgroup/memory/memory.limit_in_bytes")
-    if cg1_limit.exists():
-        try:
-            val = int(cg1_limit.read_text().strip())
-            if val < 10**15:
-                return val
-        except Exception:
-            pass
-    return settings.mem_limit_bytes
+    if cg_limit is None:
+        cg1_limit = Path("/sys/fs/cgroup/memory/memory.limit_in_bytes")
+        if cg1_limit.exists():
+            try:
+                val = int(cg1_limit.read_text().strip())
+                if val < 10**15:
+                    cg_limit = val
+            except Exception:
+                pass
+    env_limit = settings.mem_limit_bytes
+    if env_limit and env_limit > 0:
+        if cg_limit and cg_limit > 0:
+            return min(env_limit, cg_limit)
+        return env_limit
+    return cg_limit
 
 
 def get_cgroup_memory_usage() -> Optional[int]:
@@ -190,6 +197,7 @@ def get_cgroup_cpu_usage_ns() -> Optional[int]:
 
 
 def get_cgroup_cpu_limit() -> Optional[float]:
+    cg_limit: Optional[float] = None
     cg2_max = Path("/sys/fs/cgroup/cpu.max")
     if cg2_max.exists():
         try:
@@ -197,19 +205,25 @@ def get_cgroup_cpu_limit() -> Optional[float]:
             if len(parts) >= 2 and parts[0] != "max" and parts[0].isdigit() and parts[1].isdigit():
                 q, p = int(parts[0]), int(parts[1])
                 if q > 0 and p > 0:
-                    return round(q / p, 2)
+                    cg_limit = round(q / p, 2)
         except Exception:
             pass
-    cg1_q = Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us")
-    cg1_p = Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us")
-    if cg1_q.exists() and cg1_p.exists():
-        try:
-            q, p = int(cg1_q.read_text().strip()), int(cg1_p.read_text().strip())
-            if q > 0 and p > 0:
-                return round(q / p, 2)
-        except Exception:
-            pass
-    return settings.cpu_limit
+    if cg_limit is None:
+        cg1_q = Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us")
+        cg1_p = Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us")
+        if cg1_q.exists() and cg1_p.exists():
+            try:
+                q, p = int(cg1_q.read_text().strip()), int(cg1_p.read_text().strip())
+                if q > 0 and p > 0:
+                    cg_limit = round(q / p, 2)
+            except Exception:
+                pass
+    env_limit = settings.cpu_limit
+    if env_limit and env_limit > 0:
+        if cg_limit and cg_limit > 0:
+            return min(env_limit, cg_limit)
+        return env_limit
+    return cg_limit
 
 
 def get_container_cpu_cores() -> float:
