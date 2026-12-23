@@ -17,6 +17,8 @@ _ADMIN_ONLY_INI_KEYS = frozenset({
     "PublicPort",
     "RCONPort",
     "RESTAPIPort",
+    "RCONEnabled",
+    "RESTAPIEnabled",
     "ServerPlayerMaxNum",
     "PublicIP",
 })

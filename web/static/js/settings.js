@@ -52,7 +52,18 @@ const Settings = {
 
   applyResourceFieldLocks() {
     const canManage = this._canManageResources();
-    const adminOnlyIds = ['prop-ServerPlayerMaxNum', 'prop-PublicPort', 'prop-RCONPort', 'prop-RESTAPIPort'];
+    const adminBlock = document.getElementById('settings-admin-network-block');
+    if (adminBlock) {
+      adminBlock.style.display = canManage ? '' : 'none';
+    }
+    const adminOnlyIds = [
+      'prop-ServerPlayerMaxNum',
+      'prop-PublicPort',
+      'prop-RCONPort',
+      'prop-RESTAPIPort',
+      'prop-RCONEnabled',
+      'prop-RESTAPIEnabled'
+    ];
     adminOnlyIds.forEach(id => {
       const el = document.getElementById(id);
       if (!el) return;

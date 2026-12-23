@@ -198,74 +198,77 @@
           <input type="hidden" class="prop-input" id="prop-CrossplayPlatforms" data-key="CrossplayPlatforms" value="(Steam,Xbox,PS5)">
         </div>
 
-        <!-- Acceso Público / Playit.gg sincronizado con la instancia -->
-        <div class="form-group setting-prop-item" data-key="PlayitPublicAddress" style="background: rgba(60, 163, 116, 0.06); border: 1px solid rgba(60, 163, 116, 0.25); border-radius: 8px; padding: 14px 16px; margin-bottom: 16px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-            <div style="min-width: 0;">
-              <div style="font-weight: 600; color: var(--accent-primary, #3ca374); font-size: 0.92rem; display: flex; align-items: center; gap: 6px;">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-                <span>Acceso Público / Túnel Playit.gg</span>
+        <!-- Conectividad, Puertos y Límites (Solo Administrador / Owner) -->
+        <div id="settings-admin-network-block" data-rbac-perm="instances">
+          <!-- Acceso Público / Playit.gg sincronizado con la instancia -->
+          <div class="form-group setting-prop-item" data-key="PlayitPublicAddress" style="background: rgba(60, 163, 116, 0.06); border: 1px solid rgba(60, 163, 116, 0.25); border-radius: 8px; padding: 14px 16px; margin-bottom: 16px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+              <div style="min-width: 0;">
+                <div style="font-weight: 600; color: var(--accent-primary, #3ca374); font-size: 0.92rem; display: flex; align-items: center; gap: 6px;">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                  <span>Acceso Público / Túnel Playit.gg</span>
+                </div>
+                <div style="font-size: 0.78rem; color: var(--text-dim); margin-top: 3px;">
+                  Dirección de conexión (UDP): <code id="settings-playit-addr" style="color: var(--text-main); font-family: var(--font-mono);">8211 UDP (Local / Predeterminado)</code>
+                </div>
               </div>
-              <div style="font-size: 0.78rem; color: var(--text-dim); margin-top: 3px;">
-                Dirección de conexión (UDP): <code id="settings-playit-addr" style="color: var(--text-main); font-family: var(--font-mono);">8211 UDP (Local / Predeterminado)</code>
-              </div>
+              <button type="button" class="btn btn-outline" id="btn-settings-edit-playit" data-rbac-perm="instances" onclick="if (window.PwHub && window.PwHub.openEditActiveModal) { window.PwHub.openEditActiveModal(); }" style="font-size: 0.78rem; padding: 5px 12px;">
+                Editar Túnel / Puertos
+              </button>
             </div>
-            <button type="button" class="btn btn-outline" id="btn-settings-edit-playit" data-rbac-perm="instances" onclick="if (window.PwHub && window.PwHub.openEditActiveModal) { window.PwHub.openEditActiveModal(); }" style="font-size: 0.78rem; padding: 5px 12px;">
-              Editar Túnel / Puertos
-            </button>
           </div>
-        </div>
 
-        <div class="grid-2">
-          <div class="form-group setting-prop-item" data-key="ServerPlayerMaxNum">
-            <label class="form-label">Jugadores Máximos (ServerPlayerMaxNum)</label>
-            <input type="number" class="form-input prop-input" id="prop-ServerPlayerMaxNum" data-key="ServerPlayerMaxNum" min="1" max="64" value="32" oninput="Settings.markDirty()">
-            <div class="field-hint">Capacidad simultánea de jugadores (1 a 64).</div>
+          <div class="grid-2">
+            <div class="form-group setting-prop-item" data-key="ServerPlayerMaxNum">
+              <label class="form-label">Jugadores Máximos (ServerPlayerMaxNum)</label>
+              <input type="number" class="form-input prop-input" id="prop-ServerPlayerMaxNum" data-key="ServerPlayerMaxNum" min="1" max="64" value="32" oninput="Settings.markDirty()">
+              <div class="field-hint">Capacidad simultánea de jugadores (1 a 64).</div>
+            </div>
+            <div class="form-group setting-prop-item" data-key="PublicPort">
+              <label class="form-label">Puerto Público del Juego (PublicPort)</label>
+              <input type="number" class="form-input prop-input" id="prop-PublicPort" data-key="PublicPort" value="8211" oninput="Settings.markDirty()">
+              <div class="field-hint">Puerto UDP donde escucha el servidor de Palworld (por defecto 8211).</div>
+            </div>
           </div>
-          <div class="form-group setting-prop-item" data-key="PublicPort">
-            <label class="form-label">Puerto Público del Juego (PublicPort)</label>
-            <input type="number" class="form-input prop-input" id="prop-PublicPort" data-key="PublicPort" value="8211" oninput="Settings.markDirty()">
-            <div class="field-hint">Puerto UDP donde escucha el servidor de Palworld (por defecto 8211).</div>
-          </div>
-        </div>
 
-        <div class="grid-2">
-          <div class="form-group setting-prop-item" data-key="RCONPort">
-            <label class="form-label">Puerto RCON (RCONPort)</label>
-            <input type="number" class="form-input prop-input" id="prop-RCONPort" data-key="RCONPort" value="25575" oninput="Settings.markDirty()">
-            <div class="field-hint">Puerto TCP para la administración remota por comandos.</div>
+          <div class="grid-2">
+            <div class="form-group setting-prop-item" data-key="RCONPort">
+              <label class="form-label">Puerto RCON (RCONPort)</label>
+              <input type="number" class="form-input prop-input" id="prop-RCONPort" data-key="RCONPort" value="25575" oninput="Settings.markDirty()">
+              <div class="field-hint">Puerto TCP para la administración remota por comandos.</div>
+            </div>
+            <div class="form-group setting-prop-item" data-key="RESTAPIPort">
+              <label class="form-label">Puerto REST API (RESTAPIPort)</label>
+              <input type="number" class="form-input prop-input" id="prop-RESTAPIPort" data-key="RESTAPIPort" value="8212" oninput="Settings.markDirty()">
+              <div class="field-hint">Puerto de telemetría y métricas nativas de Palworld.</div>
+            </div>
           </div>
-          <div class="form-group setting-prop-item" data-key="RESTAPIPort">
-            <label class="form-label">Puerto REST API (RESTAPIPort)</label>
-            <input type="number" class="form-input prop-input" id="prop-RESTAPIPort" data-key="RESTAPIPort" value="8212" oninput="Settings.markDirty()">
-            <div class="field-hint">Puerto de telemetría y métricas nativas de Palworld.</div>
-          </div>
-        </div>
 
-        <div class="grid-2">
-          <div class="form-group setting-prop-item" data-key="RCONEnabled">
-            <label class="toggle-switch-label" style="display:flex; justify-content:space-between; align-items:center;">
-              <div>
-                <span style="font-weight: 500;">Habilitar RCON</span>
-                <div class="field-hint" style="margin-top: 2px;">Permite administrar el servidor mediante consola de comandos remota.</div>
-              </div>
-              <label class="toggle-switch">
-                <input type="checkbox" id="prop-RCONEnabled" data-key="RCONEnabled" onchange="Settings.markDirty()">
-                <span class="slider"></span>
+          <div class="grid-2">
+            <div class="form-group setting-prop-item" data-key="RCONEnabled">
+              <label class="toggle-switch-label" style="display:flex; justify-content:space-between; align-items:center;">
+                <div>
+                  <span style="font-weight: 500;">Habilitar RCON</span>
+                  <div class="field-hint" style="margin-top: 2px;">Permite administrar el servidor mediante consola de comandos remota.</div>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="prop-RCONEnabled" data-key="RCONEnabled" onchange="Settings.markDirty()">
+                  <span class="slider"></span>
+                </label>
               </label>
-            </label>
-          </div>
-          <div class="form-group setting-prop-item" data-key="RESTAPIEnabled">
-            <label class="toggle-switch-label" style="display:flex; justify-content:space-between; align-items:center;">
-              <div>
-                <span style="font-weight: 500;">Habilitar REST API</span>
-                <div class="field-hint" style="margin-top: 2px;">Permite consultar métricas de rendimiento, TPS y lista de jugadores en tiempo real.</div>
-              </div>
-              <label class="toggle-switch">
-                <input type="checkbox" id="prop-RESTAPIEnabled" data-key="RESTAPIEnabled" onchange="Settings.markDirty()">
-                <span class="slider"></span>
+            </div>
+            <div class="form-group setting-prop-item" data-key="RESTAPIEnabled">
+              <label class="toggle-switch-label" style="display:flex; justify-content:space-between; align-items:center;">
+                <div>
+                  <span style="font-weight: 500;">Habilitar REST API</span>
+                  <div class="field-hint" style="margin-top: 2px;">Permite consultar métricas de rendimiento, TPS y lista de jugadores en tiempo real.</div>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="prop-RESTAPIEnabled" data-key="RESTAPIEnabled" onchange="Settings.markDirty()">
+                  <span class="slider"></span>
+                </label>
               </label>
-            </label>
+            </div>
           </div>
         </div>
       </div>

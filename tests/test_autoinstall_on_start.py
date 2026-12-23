@@ -279,7 +279,7 @@ class TestAutoInstallOnStart(unittest.TestCase):
         client.cookies.set(SESSION_COOKIE_NAME, self.user_token)
         headers = {"X-PW-Instance": "panitasec"}
 
-        # 1. User with 'settings' permission can save PalWorldSettings.ini BEFORE binary is installed
+        # 1. User with 'settings' permission can save PalWorldSettings.ini (including Crossplay) BEFORE binary is installed
         r_ok = client.post(
             "/api/settings",
             json={
@@ -287,6 +287,7 @@ class TestAutoInstallOnStart(unittest.TestCase):
                     "ServerName": "PanitasEC Mundo",
                     "ExpRate": 3.0,
                     "PalCaptureRate": 2.0,
+                    "CrossplayPlatforms": "(Steam)",
                 }
             },
             headers=headers,
@@ -299,21 +300,21 @@ class TestAutoInstallOnStart(unittest.TestCase):
         parsed = pal_settings_manager.read_settings()
         self.assertEqual(parsed["ServerName"], "PanitasEC Mundo")
         self.assertAlmostEqual(float(parsed["ExpRate"]), 3.0, places=2)
+        self.assertEqual(parsed["CrossplayPlatforms"], "(Steam)")
 
-        # 2. User CANNOT alter admin ports / max_players / limits via /api/settings (403)
-        r_port = client.post(
-            "/api/settings",
-            json={"ini_settings": {"PublicPort": 9999}},
-            headers=headers,
-        )
-        self.assertEqual(r_port.status_code, 403, r_port.text)
-
-        r_maxp = client.post(
-            "/api/settings",
-            json={"ini_settings": {"ServerPlayerMaxNum": 64}},
-            headers=headers,
-        )
-        self.assertEqual(r_maxp.status_code, 403, r_maxp.text)
+        # 2. User CANNOT alter admin ports / connectivity toggles / max_players / limits via /api/settings (403)
+        for forbidden_key, forbidden_val in (
+            ("PublicPort", 9999),
+            ("ServerPlayerMaxNum", 64),
+            ("RCONEnabled", False),
+            ("RESTAPIEnabled", False),
+        ):
+            r_deny = client.post(
+                "/api/settings",
+                json={"ini_settings": {forbidden_key: forbidden_val}},
+                headers=headers,
+            )
+            self.assertEqual(r_deny.status_code, 403, f"Esperado 403 para {forbidden_key}: {r_deny.text}")
 
         # 3. User CANNOT alter instance resources/Playit.gg via PUT /api/instances/{id} (403)
         r_inst = client.put(
