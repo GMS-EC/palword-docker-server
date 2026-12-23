@@ -120,19 +120,19 @@ services:
       - "8080:8080" # Panel Web Palworld Server Manager (HTTP)
       - "8211:8211/udp" # Puerto de Juego Principal Palworld (UDP)
     environment:
-      - PANEL_USER=${PANEL_USER:-admin}
-      - PANEL_PASSWORD=${PANEL_PASSWORD:-adminpassword}
-      - SECRET_KEY=${SECRET_KEY:-}
-      - CPU_LIMIT=${CPU_LIMIT:-}
-      - MEM_LIMIT=${MEM_LIMIT:-}
-      - DISK_QUOTA_GB=${DISK_QUOTA_GB:-}
-      - TZ=${TZ:-America/Guayaquil}
-      - PUID=${PUID:-1000}
-      - PGID=${PGID:-1000}
+      - PANEL_USER=admin
+      - PANEL_PASSWORD=MiContraseñaSegura123
+      - SECRET_KEY=
+      - CPU_LIMIT=
+      - MEM_LIMIT=
+      - DISK_QUOTA_GB=
+      - TZ=America/Guayaquil
+      - PUID=1000
+      - PGID=1000
     volumes:
       - ./data:/app/data
       - ./data/server:/home/steam/steamcmd/palworld
-      - ${BACKUPS_PATH:-./data/backups}:/home/steam/palworld-backups
+      - ./data/backups:/home/steam/palworld-backups
 ```
 
 Luego inicia el contenedor:
@@ -320,19 +320,19 @@ services:
       - "8080:8080" # Palworld Server Manager Web Panel (HTTP)
       - "8211:8211/udp" # Palworld Main Game Port (UDP)
     environment:
-      - PANEL_USER=${PANEL_USER:-admin}
-      - PANEL_PASSWORD=${PANEL_PASSWORD:-adminpassword}
-      - SECRET_KEY=${SECRET_KEY:-}
-      - CPU_LIMIT=${CPU_LIMIT:-}
-      - MEM_LIMIT=${MEM_LIMIT:-}
-      - DISK_QUOTA_GB=${DISK_QUOTA_GB:-}
-      - TZ=${TZ:-America/Guayaquil}
-      - PUID=${PUID:-1000}
-      - PGID=${PGID:-1000}
+      - PANEL_USER=admin
+      - PANEL_PASSWORD=MySecurePassword123
+      - SECRET_KEY=
+      - CPU_LIMIT=
+      - MEM_LIMIT=
+      - DISK_QUOTA_GB=
+      - TZ=America/Guayaquil
+      - PUID=1000
+      - PGID=1000
     volumes:
       - ./data:/app/data
       - ./data/server:/home/steam/steamcmd/palworld
-      - ${BACKUPS_PATH:-./data/backups}:/home/steam/palworld-backups
+      - ./data/backups:/home/steam/palworld-backups
 ```
 
 Then launch the container:
